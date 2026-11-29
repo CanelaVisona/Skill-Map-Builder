@@ -1,8 +1,11 @@
 import React, { useState } from "react";
+import { Flag } from "lucide-react";
 
 export interface LevelNavItem {
   id: string;
   title: string;
+  // Cumbre que cierra este nivel (milestoneLevels), con su nombre y si ya se alcanzó.
+  cumbre?: { title: string; reached: boolean } | null;
 }
 
 interface LevelNavigationPanelProps {
@@ -60,6 +63,9 @@ export function LevelNavigationPanel({
               const isActive = level.id === activeLevelId;
               const showLabel = isRailHovered;
               const displayTitle = `Lvl ${index + 1} › ${level.title}`;
+              const fullTitle = level.cumbre
+                ? `${displayTitle} · Cumbre${level.cumbre.reached ? " alcanzada" : ""}: ${level.cumbre.title}`
+                : displayTitle;
 
               return (
                 <li key={level.id} className="relative h-6">
@@ -67,13 +73,15 @@ export function LevelNavigationPanel({
                     type="button"
                     onClick={() => onSelect(level.id)}
                     className="group relative block h-full w-full cursor-pointer"
-                    aria-label={displayTitle}
-                    title={displayTitle}
+                    aria-label={fullTitle}
+                    title={fullTitle}
                   >
                     <span
                       className={[
-                        `absolute ${lineOffsetClass} top-1/2 h-px -translate-y-1/2 rounded-full transition-all duration-200`,
-                        isActive ? "w-4 bg-zinc-100" : "w-3 bg-zinc-300/85 group-hover:w-4 group-hover:bg-zinc-100",
+                        `absolute ${lineOffsetClass} top-1/2 -translate-y-1/2 rounded-full transition-all duration-200`,
+                        level.cumbre
+                          ? (isActive ? "w-4 h-0.5 bg-emerald-400" : "w-3 h-0.5 bg-emerald-500/85 group-hover:w-4 group-hover:bg-emerald-400")
+                          : (isActive ? "w-4 h-px bg-zinc-100" : "w-3 h-px bg-zinc-300/85 group-hover:w-4 group-hover:bg-zinc-100"),
                       ].join(" ")}
                     />
                   </button>
@@ -81,14 +89,26 @@ export function LevelNavigationPanel({
                   <div
                     className={[
                       "pointer-events-none absolute top-1/2 -translate-y-1/2 rounded-md px-2 py-1",
-                      "max-w-[220px] truncate whitespace-nowrap text-[11px] font-level font-bold",
+                      "flex items-center gap-1.5 max-w-[280px] whitespace-nowrap text-[11px] font-level font-bold",
                       "bg-zinc-800/95 text-zinc-100 shadow-[0_8px_22px_rgba(0,0,0,0.35)]",
                       "transition-all duration-150",
                       labelOffsetClass,
                       showLabel ? "opacity-100 translate-x-0" : "opacity-0 translate-x-1",
                     ].join(" ")}
                   >
-                    {displayTitle}
+                    <span className="min-w-0 truncate">{displayTitle}</span>
+                    {level.cumbre && (
+                      <span
+                        className={[
+                          "flex min-w-0 flex-shrink items-center gap-1",
+                          level.cumbre.reached ? "text-emerald-400" : "text-emerald-400/80",
+                        ].join(" ")}
+                        data-testid="level-nav-cumbre"
+                      >
+                        <Flag className="h-3 w-3 flex-shrink-0 fill-current" />
+                        <span className="truncate">{level.cumbre.title}</span>
+                      </span>
+                    )}
                   </div>
                 </li>
               );

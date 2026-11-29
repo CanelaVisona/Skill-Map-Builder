@@ -10729,9 +10729,12 @@ function SkillCanvas({ onOpenProgress }: { onOpenProgress: () => void }) {
     .sort((a, b) => a - b)
     .map((level) => {
       const subtitle = (levelSubtitles[level.toString()] || "").trim();
+      const navContainer = isProject ? activeProject : activeArea;
+      const isCumbre = !!navContainer && (navContainer.milestoneLevels || []).includes(level) && navContainer.endOfAreaLevel !== level;
       return {
         id: level.toString(),
         title: subtitle || `Nivel ${level}`,
+        cumbre: isCumbre ? { title: cumbreTitleOf(navContainer!, level), reached: isCumbreReached(navContainer!, level) } : null,
       };
     });
   const fallbackNavLevelId = nextPendingSkill ? nextPendingSkill.level.toString() : navLevels[0]?.id ?? null;
