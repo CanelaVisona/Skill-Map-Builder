@@ -28,6 +28,8 @@ import { SkillLinkPicker } from "@/components/SkillLinkPicker";
 import { BodyLinkPicker, type BodyLink } from "@/components/BodyLinkPicker";
 import { SkillPickerList, ChipListInput } from "@/components/skill-node-pickers";
 import { useApplyExperienceGain, useErrorAdjustPopups } from "@/lib/node-reward-actions";
+import { CumbreDialog, cumbreTitleOf, suggestedCumbreTitle, useCumbreTitlePrompt } from "@/components/CumbreCard";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useNodeConfirmFeedback } from "@/lib/node-confirm-feedback-context";
 import {
   Popover,
@@ -241,6 +243,22 @@ export function SkillNode({ skill, areaColor, onClick, isFirstOfLevel, isOnboard
   const isMilestoneLevel = !isSubSkillView && !isStarActive && (
     (isProject ? activeProject?.milestoneLevels : activeArea?.milestoneLevels) || []
   ).includes(skill.level);
+  const milestoneContainer = isProject ? activeProject : activeArea;
+  const milestoneTitle = milestoneContainer && isMilestoneLevel ? cumbreTitleOf(milestoneContainer, skill.level) : "";
+  const [cumbreOpen, setCumbreOpen] = useState(false);
+  const cumbreTitlePrompt = useCumbreTitlePrompt();
+  // Al marcar la cumbre se elige su nombre; al quitarla no se pregunta nada.
+  const handleToggleMilestone = async () => {
+    if (!activeId) return;
+    let title: string | undefined;
+    if (!isMilestoneLevel) {
+      const chosen = await cumbreTitlePrompt.ask(milestoneContainer ? suggestedCumbreTitle(milestoneContainer, skill.level) : "");
+      if (chosen == null) return;
+      title = chosen;
+    }
+    if (isProject) await toggleProjectMilestone(activeId, skill.id, title);
+    else await toggleMilestone(activeId, skill.id, title);
+  };
 
   // Calculate effective locked state: final nodes (by position) should appear locked
   // if not all other nodes in level are mastered (UNLESS star is active, then node itself blocks)
@@ -2678,13 +2696,43 @@ export function SkillNode({ skill, areaColor, onClick, isFirstOfLevel, isOnboard
 
           {/* Cumbre: fin de un tramo, sin terminar el área/quest. */}
           {isMilestoneLevel && isLastNodeOfLevel && skill.hasCompletionStar !== 1 && (
-            <div className="absolute -top-1 -right-1 z-30" title="Cumbre: fin de este tramo">
-              <Flag
-                size={14}
-                className="fill-emerald-500 text-emerald-500 drop-shadow-lg"
-              />
-            </div>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  className="absolute -top-1.5 -right-1.5 z-30 rounded-full p-0.5 transition-transform hover:scale-125"
+                  onPointerDown={e => e.stopPropagation()}
+                  onMouseDown={e => e.stopPropagation()}
+                  onClick={e => { e.stopPropagation(); setCumbreOpen(true); }}
+                  aria-label={`Cumbre: ${milestoneTitle}`}
+                  data-testid="button-cumbre-flag"
+                >
+                  <Flag
+                    size={14}
+                    className="fill-emerald-500 text-emerald-500 drop-shadow-lg"
+                  />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="top" className="max-w-[220px] text-center">
+                <div className="text-[10px] font-level font-bold tracking-wider text-emerald-500">CUMBRE</div>
+                <div className="text-xs font-semibold">{milestoneTitle}</div>
+              </TooltipContent>
+            </Tooltip>
           )}
+          {/* Los diálogos van en portal, pero sus eventos igual burbujean por el árbol de React:
+              se cortan acá para que no lleguen al onClick del nodo. */}
+          <div
+            className="contents"
+            onClick={e => e.stopPropagation()}
+            onPointerDown={e => e.stopPropagation()}
+            onMouseDown={e => e.stopPropagation()}
+            onKeyDown={e => e.stopPropagation()}
+          >
+            {isMilestoneLevel && isLastNodeOfLevel && milestoneContainer && (
+              <CumbreDialog container={milestoneContainer} level={skill.level} open={cumbreOpen} onOpenChange={setCumbreOpen} />
+            )}
+            {cumbreTitlePrompt.dialog}
+          </div>
 
           {/* Reflexión badge: once confirmed the check takes the note icon's place, so a small
               note in the corner keeps the node recognizable as a reflection. */}
@@ -3154,12 +3202,8 @@ export function SkillNode({ skill, areaColor, onClick, isFirstOfLevel, isOnboard
                      isMilestoneLevel ? "bg-emerald-500 hover:bg-emerald-600 text-white" : "bg-muted/50 hover:bg-muted"
                    )}
                    onClick={() => {
-                     if (isProject) {
-                       toggleProjectMilestone(activeId, skill.id);
-                     } else {
-                       toggleMilestone(activeId, skill.id);
-                     }
                      setIsOpen(false);
+                     void handleToggleMilestone();
                    }}
                    data-testid="button-toggle-milestone"
                    title={isMilestoneLevel ? "Quitar cumbre" : "Marcar como cumbre (fin de tramo)"}

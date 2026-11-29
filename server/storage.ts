@@ -541,6 +541,7 @@ export class DbStorage implements IStorage {
     if (area.archived !== undefined) updateData.archived = area.archived as 0 | 1;
     if (area.endOfAreaLevel !== undefined) updateData.endOfAreaLevel = area.endOfAreaLevel;
     if (area.milestoneLevels !== undefined) updateData.milestoneLevels = area.milestoneLevels as number[];
+    if (area.milestoneTitles !== undefined) updateData.milestoneTitles = area.milestoneTitles as Record<string, string>;
     if (area.currentXp !== undefined) updateData.currentXp = area.currentXp;
     if (area.upcoming !== undefined) updateData.upcoming = area.upcoming as 0 | 1;
     if (area.scheduledUnlockAt !== undefined) {
@@ -1364,6 +1365,7 @@ export class DbStorage implements IStorage {
     if (project.archived !== undefined) updateData.archived = project.archived as 0 | 1;
     if (project.endOfAreaLevel !== undefined) updateData.endOfAreaLevel = project.endOfAreaLevel;
     if (project.milestoneLevels !== undefined) updateData.milestoneLevels = project.milestoneLevels as number[];
+    if (project.milestoneTitles !== undefined) updateData.milestoneTitles = project.milestoneTitles as Record<string, string>;
     if (project.currentXp !== undefined) updateData.currentXp = project.currentXp;
     if (project.upcoming !== undefined) updateData.upcoming = project.upcoming as 0 | 1;
     if (project.scheduledUnlockAt !== undefined) {

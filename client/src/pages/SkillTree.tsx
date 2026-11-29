@@ -16,7 +16,7 @@ import { HabitStreakModal } from "@/components/HabitStreakModal";
 import { useHabits } from "@/lib/useHabits";
 import { useManualTasks } from "@/lib/useManualTasks";
 import { useTodayTaskSlots, getCurrentTimeSlotKey } from "@/lib/useTodayTaskSlots";
-import { FolderKanban } from "lucide-react";
+import { FolderKanban, Flag } from "lucide-react";
 import { SpaceRepetitionModal, calculateStatus, calculateStatusL2, type SpaceRepetitionPractice } from "@/components/SpaceRepetitionModal";
 import { MealTrackerModal } from "@/components/MealTrackerModal";
 import { ProgressModal } from "@/components/ProgressModal";
@@ -78,7 +78,7 @@ import { BodyStrengthPanel } from "@/components/BodyStrengthPanel";
 import { LevelNavigationPanel, type LevelNavItem } from "@/components/LevelNavigationPanel";
 import { GoalsButton, CompletedGoalsJournal } from "@/components/GoalsPanel";
 import { RadarSkillMapModal } from "@/components/RadarSkillMapModal";
-import { CumbreCard } from "@/components/CumbreCard";
+import { CumbreCard, cumbreTitleOf, isCumbreReached } from "@/components/CumbreCard";
 import { SkillsSparkIcon } from "@/components/SkillsSparkIcon";
 import { QuestFilterTabs, type QuestTabGroup } from "@/components/QuestFilterTabs";
 import { NodeConfirmFeedbackProvider, useNodeConfirmFeedback } from "@/lib/node-confirm-feedback-context";
@@ -4038,7 +4038,16 @@ interface SourceGroup {
   levelSubtitles: Record<string, string>;
   levelSubtitleDescriptions: Record<string, string>;
   unlockedLevel: number;
+  // Cumbres alcanzadas: nivel -> nombre de la cumbre.
+  reachedCumbres: Record<number, string>;
 }
+
+const reachedCumbresOf = (c: Area | Project): Record<number, string> =>
+  Object.fromEntries(
+    (c.milestoneLevels || [])
+      .filter(l => isCumbreReached(c, l))
+      .map(l => [l, cumbreTitleOf(c, l)])
+  );
 
 // Entrada de la red de Achievements: un nodo completado o un learning/tool/thought asociado a él.
 interface AchievementActivity {
@@ -4193,7 +4202,7 @@ function AchievementsSection({ learnings = [], tools = [], thoughts = [] }: { le
       .sort(sortByPosition)
       .map((skill: Skill) => ({ ...skill, sourceName: area.name, sourceSkills: area.skills }));
     if (allSkillsToShow.length > 0) {
-      sourceGroups.push({ name: area.name, skills: allSkillsToShow, levelSubtitles: area.levelSubtitles || {}, levelSubtitleDescriptions: area.levelSubtitleDescriptions || {}, unlockedLevel: area.unlockedLevel });
+      sourceGroups.push({ name: area.name, skills: allSkillsToShow, levelSubtitles: area.levelSubtitles || {}, levelSubtitleDescriptions: area.levelSubtitleDescriptions || {}, unlockedLevel: area.unlockedLevel, reachedCumbres: reachedCumbresOf(area) });
     }
   });
   
@@ -4218,7 +4227,7 @@ function AchievementsSection({ learnings = [], tools = [], thoughts = [] }: { le
       .sort(sortByPosition)
       .map((skill: Skill) => ({ ...skill, sourceName: project.name, sourceSkills: project.skills }));
     if (allSkillsToShow.length > 0) {
-      sourceGroups.push({ name: project.name, skills: allSkillsToShow, levelSubtitles: project.levelSubtitles || {}, levelSubtitleDescriptions: project.levelSubtitleDescriptions || {}, unlockedLevel: project.unlockedLevel });
+      sourceGroups.push({ name: project.name, skills: allSkillsToShow, levelSubtitles: project.levelSubtitles || {}, levelSubtitleDescriptions: project.levelSubtitleDescriptions || {}, unlockedLevel: project.unlockedLevel, reachedCumbres: reachedCumbresOf(project) });
     }
   });
   
@@ -4243,7 +4252,7 @@ function AchievementsSection({ learnings = [], tools = [], thoughts = [] }: { le
       .sort(sortByPosition)
       .map((skill: Skill) => ({ ...skill, sourceName: project.name, sourceSkills: project.skills }));
     if (allSkillsToShow.length > 0) {
-      sourceGroups.push({ name: project.name, skills: allSkillsToShow, levelSubtitles: project.levelSubtitles || {}, levelSubtitleDescriptions: project.levelSubtitleDescriptions || {}, unlockedLevel: project.unlockedLevel });
+      sourceGroups.push({ name: project.name, skills: allSkillsToShow, levelSubtitles: project.levelSubtitles || {}, levelSubtitleDescriptions: project.levelSubtitleDescriptions || {}, unlockedLevel: project.unlockedLevel, reachedCumbres: reachedCumbresOf(project) });
     }
   });
   
@@ -4494,7 +4503,15 @@ function AchievementsSection({ learnings = [], tools = [], thoughts = [] }: { le
                                 }}
                                 className={`w-full text-left px-3 py-1.5 rounded-md text-xs font-medium transition-colors hover:bg-muted/50 flex items-center justify-between gap-2 ${expandedLevels.has(levelKey) ? "bg-muted/30 text-foreground" : "text-muted-foreground"}`}
                               >
-                                <span className="min-w-0 break-words">{levelLabel}</span>
+                                <span className="min-w-0 break-words">
+                                  {levelLabel}
+                                  {group.reachedCumbres[level] && (
+                                    <span className="mt-0.5 flex items-center gap-1 text-emerald-500" data-testid="journal-cumbre-reached">
+                                      <Flag className="h-3 w-3 flex-shrink-0 fill-emerald-500" />
+                                      <span className="break-words">Cumbre: {group.reachedCumbres[level]}</span>
+                                    </span>
+                                  )}
+                                </span>
                                 <span className="text-xs shrink-0">
                                   {expandedLevels.has(levelKey) ? "▼" : "▶"} {levelSkills.length}
                                 </span>
@@ -4861,6 +4878,12 @@ function AchievementsSection({ learnings = [], tools = [], thoughts = [] }: { le
                             {hasRealSubtitle && (
                               <p className="text-sm text-muted-foreground/70 dark:text-zinc-500">
                                 {hasRealSubtitle}
+                              </p>
+                            )}
+                            {group.reachedCumbres[level] && (
+                              <p className="mt-1 flex items-center justify-center gap-1.5 text-sm font-semibold text-emerald-500">
+                                <Flag className="h-3.5 w-3.5 fill-emerald-500" />
+                                Cumbre alcanzada: {group.reachedCumbres[level]}
                               </p>
                             )}
                           </div>

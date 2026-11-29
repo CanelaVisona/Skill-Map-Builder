@@ -48,6 +48,8 @@ export const areas = pgTable("areas", {
   endOfAreaLevel: integer("end_of_area_level"),
   // Cumbres: niveles cuyo nodo final marca el fin de un tramo (celebra, pero NO termina el área/quest).
   milestoneLevels: jsonb("milestone_levels").$type<number[]>().default([]),
+  // Nombre de cada cumbre, por nivel (se elige al marcar la cumbre).
+  milestoneTitles: jsonb("milestone_titles").$type<Record<string, string>>().default({}),
   currentXp: integer("current_xp").notNull().default(0),
   // "Próximos": quest queued for later, hidden from the menu until activated.
   upcoming: integer("upcoming").$type<0 | 1>().default(0),
@@ -110,6 +112,8 @@ export const projects = pgTable("projects", {
   endOfAreaLevel: integer("end_of_area_level"),
   // Cumbres: niveles cuyo nodo final marca el fin de un tramo (celebra, pero NO termina el área/quest).
   milestoneLevels: jsonb("milestone_levels").$type<number[]>().default([]),
+  // Nombre de cada cumbre, por nivel (se elige al marcar la cumbre).
+  milestoneTitles: jsonb("milestone_titles").$type<Record<string, string>>().default({}),
   currentXp: integer("current_xp").notNull().default(0),
   // "Próximos": quest queued for later, hidden from the menu until activated.
   upcoming: integer("upcoming").$type<0 | 1>().default(0),

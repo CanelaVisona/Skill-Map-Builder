@@ -15,6 +15,7 @@ import { getLevelTitleSuggestion, getOtherLevelTitles } from "@/lib/unique-level
 import { useToast } from "@/hooks/use-toast";
 import { getQuickDateOptions, formatLocalDate } from "@/components/SkillNode";
 import { SubSkillTreeEditor, SubSkillTreeButton } from "@/components/SubSkillTreeEditor";
+import { suggestedCumbreTitle, useCumbreTitlePrompt } from "@/components/CumbreCard";
 
 const NO_DATE_VALUE = "__none__";
 const CUSTOM_DATE_VALUE = "__custom__";
@@ -54,6 +55,21 @@ interface SkillDesignerProps {
 export function SkillDesigner({ open, onOpenChange, embedded = false, scope }: SkillDesignerProps) {
   const { areas, projects, activeAreaId, activeProjectId, updateSkill, updateProjectSkill, updateLevelSubtitle, updateProjectLevelSubtitle, moveSkillToLevel, moveProjectSkillToLevel, changeSkillLevel, changeProjectSkillLevel, reorderSkillWithinLevel, reorderProjectSkillWithinLevel, swapAreaLevels, swapProjectLevels, addExtraAreaLevel, addExtraProjectLevel, deleteAreaLevel, deleteProjectLevel, addSkillBelow, addProjectSkillBelow, duplicateSkill, duplicateProjectSkill, deleteSkill, deleteProjectSkill, toggleFinalNode, toggleProjectFinalNode, toggleMilestone, toggleProjectMilestone, addSideQuestNode } = useSkillTree();
   const { toast } = useToast();
+  // Marcar cumbre pide su nombre; quitarla no pregunta.
+  const cumbreTitlePrompt = useCumbreTitlePrompt();
+  const handleToggleCumbre = async (kind: "area" | "project", id: string, skillId: string) => {
+    const container = kind === "area" ? areas.find(a => a.id === id) : projects.find(p => p.id === id);
+    const skill = container?.skills.find(s => s.id === skillId);
+    if (!container || !skill) return;
+    let title: string | undefined;
+    if (!(container.milestoneLevels || []).includes(skill.level)) {
+      const chosen = await cumbreTitlePrompt.ask(suggestedCumbreTitle(container, skill.level));
+      if (chosen == null) return;
+      title = chosen;
+    }
+    if (kind === "area") await toggleMilestone(id, skillId, title);
+    else await toggleProjectMilestone(id, skillId, title);
+  };
   const [addingLevelId, setAddingLevelId] = useState<string | null>(null);
   // Tracks which skill's "add node" popover (Agregar / hermano / duplicar) is open
   const [openAddMenuSkillId, setOpenAddMenuSkillId] = useState<string | null>(null);
@@ -562,7 +578,7 @@ export function SkillDesigner({ open, onOpenChange, embedded = false, scope }: S
                                                 <Button
                                                   size="sm"
                                                   variant="ghost"
-                                                  onClick={() => toggleMilestone(area.id, skill.id)}
+                                                  onClick={() => handleToggleCumbre("area", area.id, skill.id)}
                                                   className={cn("h-8 w-8", (area.milestoneLevels || []).includes(level) && "bg-emerald-500 hover:bg-emerald-600")}
                                                   title={(area.milestoneLevels || []).includes(level) ? "Quitar cumbre" : "Marcar como cumbre (fin de tramo)"}
                                                 >
@@ -787,7 +803,7 @@ export function SkillDesigner({ open, onOpenChange, embedded = false, scope }: S
                                                   <Button
                                                     size="sm"
                                                     variant="ghost"
-                                                    onClick={() => toggleProjectMilestone(project.id, skill.id)}
+                                                    onClick={() => handleToggleCumbre("project", project.id, skill.id)}
                                                     className={cn("h-8 w-8", (project.milestoneLevels || []).includes(level) && "bg-emerald-500 hover:bg-emerald-600")}
                                                     title={(project.milestoneLevels || []).includes(level) ? "Quitar cumbre" : "Marcar como cumbre (fin de tramo)"}
                                                   >
@@ -1006,7 +1022,7 @@ export function SkillDesigner({ open, onOpenChange, embedded = false, scope }: S
                                                 <Button
                                                   size="sm"
                                                   variant="ghost"
-                                                  onClick={() => toggleProjectMilestone(project.id, skill.id)}
+                                                  onClick={() => handleToggleCumbre("project", project.id, skill.id)}
                                                   className={cn("h-8 w-8", (project.milestoneLevels || []).includes(level) && "bg-emerald-500 hover:bg-emerald-600")}
                                                   title={(project.milestoneLevels || []).includes(level) ? "Quitar cumbre" : "Marcar como cumbre (fin de tramo)"}
                                                 >
@@ -1222,7 +1238,7 @@ export function SkillDesigner({ open, onOpenChange, embedded = false, scope }: S
                                               <Button
                                                 size="sm"
                                                 variant="ghost"
-                                                onClick={() => toggleProjectMilestone(project.id, skill.id)}
+                                                onClick={() => handleToggleCumbre("project", project.id, skill.id)}
                                                 className={cn("h-8 w-8", (project.milestoneLevels || []).includes(level) && "bg-emerald-500 hover:bg-emerald-600")}
                                                 title={(project.milestoneLevels || []).includes(level) ? "Quitar cumbre" : "Marcar como cumbre (fin de tramo)"}
                                               >
@@ -1291,6 +1307,7 @@ export function SkillDesigner({ open, onOpenChange, embedded = false, scope }: S
 
   return (
     <>
+      {cumbreTitlePrompt.dialog}
       {embedded ? (
         designerBody
       ) : (
