@@ -110,7 +110,7 @@ export function CumbreDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md max-h-[85vh] flex flex-col" onClick={e => e.stopPropagation()}>
+      <DialogContent className="max-w-md max-h-[85vh] flex flex-col overflow-hidden" onClick={e => e.stopPropagation()}>
         <DialogHeader className="items-center text-center sm:text-center">
           {isFinal ? (
             <Star className="h-6 w-6 fill-amber-400 text-amber-400" />
@@ -125,7 +125,7 @@ export function CumbreDialog({
             {reached ? "El recorrido hasta la cumbre." : "Lo que falta para llegar."}
           </DialogDescription>
         </DialogHeader>
-        <div className="-mx-2 overflow-y-auto px-2 minimal-scrollbar">
+        <div className="-mx-2 min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 minimal-scrollbar">
           {levels.map(l => {
             const steps = skills
               .filter(s => s.level === l && isRealStep(s))

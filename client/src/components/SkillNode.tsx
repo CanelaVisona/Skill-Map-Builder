@@ -2720,12 +2720,15 @@ export function SkillNode({ skill, areaColor, onClick, isFirstOfLevel, isOnboard
             </Tooltip>
           )}
           {/* Los diálogos van en portal, pero sus eventos igual burbujean por el árbol de React:
-              se cortan acá para que no lleguen al onClick del nodo. */}
+              se cortan acá para que no lleguen al click / mantener apretado del nodo. El
+              pointerdown NO se corta: el diálogo lo usa para cerrarse al tocar afuera. */}
           <div
             className="contents"
             onClick={e => e.stopPropagation()}
-            onPointerDown={e => e.stopPropagation()}
             onMouseDown={e => e.stopPropagation()}
+            onMouseUp={e => e.stopPropagation()}
+            onTouchStart={e => e.stopPropagation()}
+            onTouchEnd={e => e.stopPropagation()}
             onKeyDown={e => e.stopPropagation()}
           >
             {isMilestoneLevel && isLastNodeOfLevel && milestoneContainer && (

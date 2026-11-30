@@ -32,7 +32,9 @@ export function LevelNavigationPanel({
   const sideClass = isLeft ? "left-3" : "right-3";
   const lineOffsetClass = isLeft ? "left-0" : "right-0";
   const labelOffsetClass = isLeft ? "left-6" : "right-6";
-  const expandedWidth = Math.max(200, Math.min(widthPx, 320));
+  // Con cumbres, cada etiqueta lleva una segunda pastilla: se abre un poco más ancho.
+  const hasCumbres = levels.some(l => l.cumbre);
+  const expandedWidth = Math.max(200, Math.min(hasCumbres ? Math.max(widthPx, 340) : widthPx, hasCumbres ? 340 : 320));
 
   if (levels.length === 0) return null;
 
@@ -86,21 +88,24 @@ export function LevelNavigationPanel({
                     />
                   </button>
 
+                  {/* Etiqueta del nivel y, después y separada, la de la cumbre. */}
                   <div
                     className={[
-                      "pointer-events-none absolute top-1/2 -translate-y-1/2 rounded-md px-2 py-1",
-                      "flex items-center gap-1.5 max-w-[280px] whitespace-nowrap text-[11px] font-level font-bold",
-                      "bg-zinc-800/95 text-zinc-100 shadow-[0_8px_22px_rgba(0,0,0,0.35)]",
+                      "pointer-events-none absolute top-1/2 -translate-y-1/2",
+                      "flex items-center gap-2 whitespace-nowrap text-[11px] font-level font-bold",
                       "transition-all duration-150",
                       labelOffsetClass,
                       showLabel ? "opacity-100 translate-x-0" : "opacity-0 translate-x-1",
                     ].join(" ")}
                   >
-                    <span className="min-w-0 truncate">{displayTitle}</span>
+                    <span className={[level.cumbre ? "max-w-[170px]" : "max-w-[220px]", "truncate rounded-md bg-zinc-800/95 px-2 py-1 text-zinc-100 shadow-[0_8px_22px_rgba(0,0,0,0.35)]"].join(" ")}>
+                      {displayTitle}
+                    </span>
                     {level.cumbre && (
                       <span
                         className={[
-                          "flex min-w-0 flex-shrink items-center gap-1",
+                          "flex max-w-[130px] items-center gap-1 rounded-md border border-emerald-500/40 bg-zinc-800/95 px-2 py-1",
+                          "shadow-[0_8px_22px_rgba(0,0,0,0.35)]",
                           level.cumbre.reached ? "text-emerald-400" : "text-emerald-400/80",
                         ].join(" ")}
                         data-testid="level-nav-cumbre"

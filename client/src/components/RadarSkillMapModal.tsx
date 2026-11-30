@@ -1,17 +1,16 @@
-import { useEffect, useMemo } from "react";
+import { useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { useTheme } from "next-themes";
 import { useSkillTree } from "@/lib/skill-context";
 import { usePowerCelebration } from "@/lib/power-celebration-context";
 import { queryClient } from "@/lib/queryClient";
 import { useNodeConfirmFeedback } from "@/lib/node-confirm-feedback-context";
+import { useRadarSkillMapSrc } from "@/lib/radar-skill-map";
 
 // Mapa de habilidades radial: vive en /mapa-habilidades.html (JS propio, guarda en localStorage)
 // y se muestra en un iframe. Las áreas del skill tree viajan en el hash para que el mapa solo
 // deje elegir áreas que ya existen en vez de escribirlas a mano.
 export function RadarSkillMapModal({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
-  const { areas, refreshSkillTrees } = useSkillTree();
-  const { resolvedTheme } = useTheme();
+  const { refreshSkillTrees } = useSkillTree();
   const { showPowerCelebration } = usePowerCelebration();
   const { requestNodeConfirmFeedback } = useNodeConfirmFeedback();
 
@@ -52,18 +51,7 @@ export function RadarSkillMapModal({ open, onOpenChange }: { open: boolean; onOp
     return () => window.removeEventListener("message", onMessage);
   }, [refreshSkillTrees, showPowerCelebration, requestNodeConfirmFeedback]);
 
-  const areaNames = (Array.isArray(areas) ? areas : [])
-    .filter((a) => !a.upcoming)
-    .map((a) => a.name.trim())
-    .filter(Boolean);
-  const areasKey = JSON.stringify(Array.from(new Set(areaNames)));
-  const theme = resolvedTheme === "dark" ? "dark" : "light";
-
-  // Solo cambia (y recarga el iframe) si cambian los nombres de las áreas o el tema.
-  const src = useMemo(
-    () => `/mapa-habilidades.html#${new URLSearchParams({ areas: areasKey, theme }).toString()}`,
-    [areasKey, theme]
-  );
+  const src = useRadarSkillMapSrc();
 
   return (
     <AnimatePresence>

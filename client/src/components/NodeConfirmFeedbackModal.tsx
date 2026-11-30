@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { BookOpen, Lightbulb, Telescope, Split, HelpCircle, Circle, CirclePlus, Wrench, Shield, Check, ChevronLeft, Plus, X, CircleCheck } from "lucide-react";
+import { Pentagon, BookOpen, Lightbulb, Telescope, Split, HelpCircle, Circle, CirclePlus, Wrench, Shield, Check, ChevronLeft, Plus, X, CircleCheck } from "lucide-react";
 import { SkillsSparkIcon } from "@/components/SkillsSparkIcon";
 import { type GlobalSkill } from "@/lib/skill-context";
 import { cn } from "@/lib/utils";
@@ -13,6 +13,7 @@ import { BodyLinkPicker, type BodyLink } from "@/components/BodyLinkPicker";
 import { SkillPickerList, ChipListInput } from "@/components/skill-node-pickers";
 import { BugNombreAccionInputs, BugCategoriaPicker, BugBarModePicker, type BugCategoria, type BugBarMode } from "@/components/bug-wizard-fields";
 import { SkillDesigner } from "@/components/SkillDesigner";
+import { useRadarSkillMapSrc } from "@/lib/radar-skill-map";
 import { useQuery } from "@tanstack/react-query";
 import type { JournalStrategy, StrategyLabel } from "@shared/schema";
 import { StrategyLabelPicker, StrategyLabelTag, StrategyCountBadge, findJournalStrategy, labelForUse } from "@/components/strategy-label";
@@ -164,7 +165,7 @@ export const isNodeFeedbackDraftEmpty = (draft: NodeFeedbackDraft) =>
   draft.powers.length === 0 &&
   draft.newPowers.length === 0;
 
-type CubeId = "thought" | "learning" | "discovery" | "strategy" | "question" | "tool" | "error" | "acierto" | "xp" | "power" | "node";
+type CubeId = "thought" | "learning" | "discovery" | "strategy" | "question" | "tool" | "error" | "acierto" | "xp" | "power" | "node" | "map";
 
 // Mismos íconos que el Journal (tabs de SkillTree.tsx): Learnings, Tools, Errores (círculo),
 // Skills (XP) y Poderes; pensamiento usa el BookOpen de la sección "Thoughts". Estrategias
@@ -184,12 +185,16 @@ const CUBES: Array<{ id: CubeId; label: string; icon: React.ComponentType<{ clas
   // (y acomodarlo) ahí mismo. Lo que se hace en el designer se guarda en el momento, como
   // siempre; el cubo solo lleva la cuenta de en qué áreas/quests se editó.
   { id: "node", label: "Nodo nuevo", icon: CirclePlus },
+  // "Mapa de habilidades": abre adentro el mapa radial (el mismo del botón del pentágono). Lo que
+  // se hace ahí se guarda en el momento (localStorage del mapa / server); el cubo no carga nada.
+  { id: "map", label: "Mapa de habilidades", icon: Pentagon },
 ];
 
 // Cada paso de cada formulario. La lista de pasos de un cubo depende de lo elegido en su primer
 // paso (error/poder nuevo vs. existente) -- ver stepKeys.
 type StepKey =
   | "scope"
+  | "skillMap"
   | "nodeScope"
   | "nodeDesigner"
   | "aciertoPick"
@@ -331,6 +336,7 @@ export function NodeConfirmFeedbackModal({
   getGlobalSkillsForProject,
 }: NodeConfirmFeedbackModalProps) {
   const [draft, setDraft] = useState<NodeFeedbackDraft>(EMPTY_DRAFT);
+  const radarSrc = useRadarSkillMapSrc();
   const [activeCube, setActiveCube] = useState<CubeId | null>(null);
   const [step, setStep] = useState(0);
 
@@ -492,6 +498,7 @@ export function NodeConfirmFeedbackModal({
       case "xp": return draft.xpSkillIds.length;
       case "power": return draft.powers.length + draft.newPowers.length;
       case "node": return nodeEdits.reduce((sum, e) => sum + Math.max(1, e.added), 0);
+      case "map": return 0;
       case "acierto": return draft.aciertos.length + draft.aciertoRecords.length;
     }
   };
@@ -570,6 +577,8 @@ export function NodeConfirmFeedbackModal({
       case "node":
         // Siempre pregunta el área/quest (aunque lo confirmado ya tenga una).
         return ["nodeScope", "nodeDesigner"];
+      case "map":
+        return ["skillMap"];
       case "acierto": {
         // Un acierto siempre es de un área/quest: sin "Ninguna".
         const aciertoScope: StepKey[] = fixedScope ? [] : ["nodeScope"];
@@ -640,6 +649,7 @@ export function NodeConfirmFeedbackModal({
     setDraft((prev) => {
       switch (activeCube) {
         case "node":
+        case "map":
           return prev;
         case "acierto": {
           const scope = fixedScope ?? pickedScope;
@@ -791,6 +801,7 @@ export function NodeConfirmFeedbackModal({
     const entries = (field: "thoughts" | "learnings" | "discoveries" | "strategies" | "questions" | "tools") =>
       draft[field].map((entry, i) => ({ key: `${field}-${i}`, label: entry.title, detail: entry.sentence || undefined, onRemove: () => removeAt(field, i) }));
     switch (cube) {
+      case "map": return [];
       case "thought": return entries("thoughts");
       case "learning": return entries("learnings");
       case "discovery": return entries("discoveries");
@@ -1051,6 +1062,10 @@ export function NodeConfirmFeedbackModal({
               </div>
             )}
           </div>
+        );
+      case "skillMap":
+        return (
+          <iframe src={radarSrc} title="Mapa de habilidades" className="w-full h-[65dvh] rounded-lg border-0" data-testid="confirm-feedback-skill-map" />
         );
       case "nodeDesigner":
         return pickedScope ? (
@@ -1350,6 +1365,7 @@ export function NodeConfirmFeedbackModal({
         className={cn(
           "border-0 shadow-2xl max-h-[90dvh] flex flex-col gap-3 overflow-hidden",
           // El Skill Designer necesita más ancho que los formularios.
+          cubeView === "form" && currentKey === "skillMap" ? "sm:max-w-5xl" :
           cubeView === "form" && currentKey === "nodeDesigner" ? "sm:max-w-2xl" : "sm:max-w-[400px]"
         )}
       >
@@ -1431,7 +1447,7 @@ export function NodeConfirmFeedbackModal({
         ) : (
           <>
             <div className="min-h-0 flex-1 overflow-y-auto minimal-scrollbar -mx-1 px-1 space-y-4">
-              <p className="text-[11px] text-muted-foreground">Paso {step + 1} de {keys.length}</p>
+              {currentKey !== "skillMap" && <p className="text-[11px] text-muted-foreground">Paso {step + 1} de {keys.length}</p>}
               {renderForm()}
             </div>
             <div className="flex items-center justify-between gap-2 shrink-0">
@@ -1440,7 +1456,7 @@ export function NodeConfirmFeedbackModal({
                 {step === 0 ? "Volver" : "Atrás"}
               </Button>
               <Button size="sm" onClick={next} disabled={!canAdvance()} data-testid="confirm-feedback-next">
-                {currentKey === "nodeDesigner" ? "Listo" : isLastStep ? "Guardar" : "Siguiente"}
+                {currentKey === "nodeDesigner" || currentKey === "skillMap" ? "Listo" : isLastStep ? "Guardar" : "Siguiente"}
               </Button>
             </div>
           </>

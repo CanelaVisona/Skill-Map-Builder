@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect, useRef } from "react";
 import { Music, Trophy, BookOpen, Home } from "lucide-react";
+import { isCumbreCelebration, CUMBRE_CELEBRATION_MS } from "@/components/QuestUpdatedCelebration";
 import { useAreaXpPopup } from "@/lib/area-xp-popup-context";
 import { calculateLevelProgressPercentage, countMasteredSkillsInLevel, countSkillsInLevel } from "@/lib/area-progress";
 import { beginPopupChain, endPopupChain, getPopupBusyDelay, getRawPopupBusyDelay, hasPendingPopupChain, markPopupActive, POPUP_VISIBLE_MS } from "@/lib/popup-coordinator";
@@ -523,14 +524,16 @@ export function SkillTreeProvider({ children }: { children: React.ReactNode }): 
   // status to "mastered" (and the level-completed "all nodes orange" cue that depends on it)
   // right as the banner appears, and reveal the new level's own nodes only once it disappears.
   const triggerQuestCelebration = (text: string, onShow?: () => void, onHide?: () => void) => {
-    markPopupActive(POPUP_VISIBLE_MS);
+    // La cumbre se queda un poco más para que se vea su confetti (ver QuestUpdatedCelebration).
+    const visibleMs = isCumbreCelebration(text) ? CUMBRE_CELEBRATION_MS : POPUP_VISIBLE_MS;
+    markPopupActive(visibleMs);
     onShow?.();
     setQuestCelebrationText(text);
     playLevelUpSound();
     setTimeout(() => {
       setQuestCelebrationText(null);
       onHide?.();
-    }, POPUP_VISIBLE_MS);
+    }, visibleMs);
   };
 
   const triggerLevelUpBanner = () => triggerQuestCelebration("¡Subiste de nivel!");

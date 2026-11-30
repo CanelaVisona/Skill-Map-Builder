@@ -853,11 +853,20 @@ svg{display:block;width:100%;height:100%;max-width:100%;touch-action:none;-webki
     var L=getTree(T.a,T.j), m=k+d; if(!L||m<0||m>=L.length) return;
     fixNames(); var t=L[k]; L[k]=L[m]; L[m]=t; T.re=(d<0?'tU':'tD')+m; save(); buildTree();
   }
+  /* Sonido de confirmación de nodo: el mismo audio que suena en la app al confirmar un nodo
+     (la barra de progreso del área). Se reusa un solo <audio> y se rebobina antes de cada play. */
+  var confirmAudio=null;
+  function playNodeConfirmSound(){
+    try{
+      if(!confirmAudio) confirmAudio=new Audio(encodeURI('/Sounds/Progress bar sound.mp3'));
+      confirmAudio.currentTime=0; var pr=confirmAudio.play(); if(pr&&pr.catch) pr.catch(function(){});
+    }catch(e){}
+  }
   function tapStep(k){
     var L=getTree(T.a,T.j), x=L[k], nx=-1; for(var q=0;q<L.length;q++) if(!L[q].d){ nx=q; break }
     if(x.d){ x.d=false; save(); buildTree(); return }
     if(k!==nx){ toast('Primero completá «'+L[nx].n+'»'); return }
-    x.d=true; T.just=k; save(); buildTree();
+    x.d=true; T.just=k; playNodeConfirmSound(); save(); buildTree();
     var f=$('treeBody').querySelector('.tstep.next'); if(f) f.focus({preventScroll:true});
   }
   function tapFinal(){
@@ -865,7 +874,7 @@ svg{display:block;width:100%;height:100%;max-width:100%;touch-action:none;-webki
     if(j<a.level){ toast('«'+leafSk(a)[j]+'» ya está desbloqueada'); return }
     if(left){ toast(left===1?'Falta 1 paso para desbloquear la subskill':'Faltan '+left+' pasos para desbloquear la subskill'); return }
     if(j>a.level){ toast('Antes desbloqueá «'+leafSk(a)[a.level]+'»'); return }
-    var fn=T.un; fixNames(); T=null; $('tree').hidden=true; if(fn) fn(); else { save(); render() }
+    playNodeConfirmSound(); var fn=T.un; fixNames(); T=null; $('tree').hidden=true; if(fn) fn(); else { save(); render() }
   }
   $('popTree').addEventListener('click',function(){
     if(!edit||edit.k!=null||edit.j==null||edit.j<0) return;
