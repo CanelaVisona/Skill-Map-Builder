@@ -32,9 +32,7 @@ export function LevelNavigationPanel({
   const sideClass = isLeft ? "left-3" : "right-3";
   const lineOffsetClass = isLeft ? "left-0" : "right-0";
   const labelOffsetClass = isLeft ? "left-6" : "right-6";
-  // Con cumbres, cada etiqueta lleva una segunda pastilla: se abre un poco más ancho.
-  const hasCumbres = levels.some(l => l.cumbre);
-  const expandedWidth = Math.max(200, Math.min(hasCumbres ? Math.max(widthPx, 340) : widthPx, hasCumbres ? 340 : 320));
+  const expandedWidth = Math.max(200, Math.min(widthPx, 320));
 
   if (levels.length === 0) return null;
 
@@ -70,7 +68,8 @@ export function LevelNavigationPanel({
                 : displayTitle;
 
               return (
-                <li key={level.id} className="relative h-6">
+                // Con cumbre la fila es más alta: su pastilla va debajo de la del nivel.
+                <li key={level.id} className={["relative", level.cumbre ? "h-[52px]" : "h-6"].join(" ")}>
                   <button
                     type="button"
                     onClick={() => onSelect(level.id)}
@@ -80,7 +79,9 @@ export function LevelNavigationPanel({
                   >
                     <span
                       className={[
-                        `absolute ${lineOffsetClass} top-1/2 -translate-y-1/2 rounded-full transition-all duration-200`,
+                        `absolute ${lineOffsetClass} -translate-y-1/2 rounded-full transition-all duration-200`,
+                        // La raya queda a la altura de la pastilla del nivel (primer renglón).
+                        level.cumbre ? "top-3" : "top-1/2",
                         level.cumbre
                           ? (isActive ? "w-4 h-0.5 bg-emerald-400" : "w-3 h-0.5 bg-emerald-500/85 group-hover:w-4 group-hover:bg-emerald-400")
                           : (isActive ? "w-4 h-px bg-zinc-100" : "w-3 h-px bg-zinc-300/85 group-hover:w-4 group-hover:bg-zinc-100"),
@@ -88,23 +89,25 @@ export function LevelNavigationPanel({
                     />
                   </button>
 
-                  {/* Etiqueta del nivel y, después y separada, la de la cumbre. */}
+                  {/* Etiqueta del nivel y, debajo, la de la cumbre. */}
                   <div
                     className={[
-                      "pointer-events-none absolute top-1/2 -translate-y-1/2",
-                      "flex items-center gap-2 whitespace-nowrap text-[11px] font-level font-bold",
+                      "pointer-events-none absolute",
+                      level.cumbre ? "top-0" : "top-1/2 -translate-y-1/2",
+                      "flex flex-col gap-1 whitespace-nowrap text-[11px] font-level font-bold",
+                      isLeft ? "items-start" : "items-end",
                       "transition-all duration-150",
                       labelOffsetClass,
                       showLabel ? "opacity-100 translate-x-0" : "opacity-0 translate-x-1",
                     ].join(" ")}
                   >
-                    <span className={[level.cumbre ? "max-w-[170px]" : "max-w-[220px]", "truncate rounded-md bg-zinc-800/95 px-2 py-1 text-zinc-100 shadow-[0_8px_22px_rgba(0,0,0,0.35)]"].join(" ")}>
+                    <span className="max-w-[220px] truncate rounded-md bg-zinc-800/95 px-2 py-1 text-zinc-100 shadow-[0_8px_22px_rgba(0,0,0,0.35)]">
                       {displayTitle}
                     </span>
                     {level.cumbre && (
                       <span
                         className={[
-                          "flex max-w-[130px] items-center gap-1 rounded-md border border-emerald-500/40 bg-zinc-800/95 px-2 py-1",
+                          "flex max-w-[220px] items-center gap-1 rounded-md border border-emerald-500/40 bg-zinc-800/95 px-2 py-1",
                           "shadow-[0_8px_22px_rgba(0,0,0,0.35)]",
                           level.cumbre.reached ? "text-emerald-400" : "text-emerald-400/80",
                         ].join(" ")}
