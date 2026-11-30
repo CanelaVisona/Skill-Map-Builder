@@ -212,8 +212,29 @@ app.use((req, res, next) => {
         "sentence" text DEFAULT '' NOT NULL
       );
     `);
+    // Área/quest asignada a mano (migrations/0082_journal_discoveries_scope.sql).
+    await db.execute(sql`ALTER TABLE "journal_discoveries" ADD COLUMN IF NOT EXISTS "area_id" varchar;`);
+    await db.execute(sql`ALTER TABLE "journal_discoveries" ADD COLUMN IF NOT EXISTS "project_id" varchar;`);
   } catch (error: any) {
     console.error("⚠ journal_discoveries migration warning:", error.message);
+  }
+
+  // "Me cuesta" del Journal. Ver migrations/0083_journal_struggles.sql.
+  try {
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS "journal_struggles" (
+        "id" varchar PRIMARY KEY NOT NULL,
+        "user_id" varchar REFERENCES "users"("id") ON DELETE CASCADE,
+        "title" text NOT NULL,
+        "sentence" text DEFAULT '' NOT NULL,
+        "level" integer DEFAULT 3 NOT NULL,
+        "status" text DEFAULT 'me-cuesta-aun' NOT NULL,
+        "history" jsonb DEFAULT '[]'::jsonb NOT NULL,
+        "created_at" timestamp DEFAULT now() NOT NULL
+      );
+    `);
+  } catch (error: any) {
+    console.error("⚠ journal_struggles migration warning:", error.message);
   }
 
   // Aciertos: misma tabla que los errores (source_bugs), con kind = "acierto". Ver

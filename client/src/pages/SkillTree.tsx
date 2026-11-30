@@ -33,7 +33,7 @@ import HousePriorityList from "../components/HousePriorityList";
 import HouseRepairsList from "../components/HouseRepairsList";
 import { EvidenceBoardModalWrapper } from "@/components/EvidenceBoardModal";
 import { motion, AnimatePresence } from "framer-motion";
-import { ArrowLeft, ArrowRight, Sun, Moon, BookOpen, Trash2, Plus, Users, Map as MapIcon, Skull, Scroll, Pencil, User, Menu, ChevronLeft, ChevronRight, Lightbulb, Telescope, Wrench, Globe, ChevronDown, Target, FolderOpen, Image, Grid, Flame, Dumbbell, Star, Bookmark, Circle, House, BicepsFlexed, CalendarCheck, Utensils, Shield, Sparkles, Award, Gem, Crosshair, Feather, Rocket, Anchor, Lock, Shirt, OctagonAlert, TriangleAlert, ShieldAlert, Bomb, Biohazard, CircleAlert, Radiation, Check, HelpCircle, PiggyBank, Search, X, Pentagon, Trophy, Split, NotebookPen, CircleCheck } from "lucide-react";
+import { ArrowLeft, ArrowRight, Sun, Moon, BookOpen, Trash2, Plus, Users, Map as MapIcon, Skull, Scroll, Pencil, User, Menu, ChevronLeft, ChevronRight, Lightbulb, Telescope, Wrench, Globe, ChevronDown, Target, FolderOpen, Image, Grid, Flame, Dumbbell, Star, Bookmark, Circle, House, BicepsFlexed, CalendarCheck, Utensils, Shield, Sparkles, Award, Gem, Crosshair, Feather, Rocket, Anchor, Lock, Shirt, OctagonAlert, TriangleAlert, ShieldAlert, Bomb, Biohazard, CircleAlert, Radiation, Check, HelpCircle, PiggyBank, Search, X, Pentagon, Trophy, Split, NotebookPen, CircleCheck, Mountain } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useTheme } from "next-themes";
 import { DiaryProvider, useDiary } from "@/lib/diary-context";
@@ -73,6 +73,7 @@ import { useAuth } from "@/lib/auth-context";
 import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { SkillsGridJournal } from "@/components/SkillsGridJournal";
+import { JournalStrugglesSection } from "@/components/JournalStrugglesSection";
 import { AchievementsHall } from "@/components/AchievementsHall";
 import { BodyStrengthPanel } from "@/components/BodyStrengthPanel";
 import { LevelNavigationPanel, type LevelNavItem } from "@/components/LevelNavigationPanel";
@@ -2517,6 +2518,8 @@ function LearningsSection({
   onAddAsReflectionNode?: (entry: JournalQuestionEntry, scope: ReflectionNodeScope) => Promise<boolean>;
 }) {
   const texts = ENTRY_SECTION_TEXTS[variant];
+  // Estrategias y Descubrimientos: el área/quest se puede cambiar al editar.
+  const canAssignQuestOnEdit = variant === "strategies" || variant === "discoveries";
   const titleLongPress = useLongPress(onTitleLongPress);
   const EmptyIcon = texts.icon;
   const [viewingEntry, setViewingEntry] = useState<JournalSectionEntry | null>(null);
@@ -2601,7 +2604,7 @@ function LearningsSection({
   const handleSaveEdit = () => {
     if (viewingEntry && onUpdate && editTitle.trim()) {
       // El área/quest se manda solo si se cambió (si no, sigue saliendo de su nodo).
-      const questChanged = variant === "strategies" && !!editQuestKey && editQuestKey !== (entryQuestInfo(viewingEntry, questMap)?.key ?? "");
+      const questChanged = canAssignQuestOnEdit && !!editQuestKey && editQuestKey !== (entryQuestInfo(viewingEntry, questMap)?.key ?? "");
       const quest = questChanged ? parseQuestKey(editQuestKey) : null;
       onUpdate(viewingEntry.id, {
         ...(variant === "strategies" ? { label: editLabel } : {}),
@@ -2740,14 +2743,14 @@ function LearningsSection({
                     rows={3}
                     className="bg-secondary border-border text-foreground resize-none"
                   />
+                  {canAssignQuestOnEdit && (
+                    <div className="space-y-1.5">
+                      <p className="text-[11px] text-muted-foreground uppercase tracking-wide">Área o quest</p>
+                      <QuestScopeSelect value={editQuestKey} onChange={setEditQuestKey} placeholder="Sin área/quest" />
+                    </div>
+                  )}
                   {variant === "strategies" && (
-                    <>
-                      <div className="space-y-1.5">
-                        <p className="text-[11px] text-muted-foreground uppercase tracking-wide">Área o quest</p>
-                        <QuestScopeSelect value={editQuestKey} onChange={setEditQuestKey} placeholder="Sin área/quest" />
-                      </div>
-                      <StrategyLabelPicker value={editLabel} onChange={setEditLabel} testIdPrefix="journal-strategy-edit-label" />
-                    </>
+                    <StrategyLabelPicker value={editLabel} onChange={setEditLabel} testIdPrefix="journal-strategy-edit-label" />
                   )}
                   <div className="flex gap-2 pt-2">
                     <Button
@@ -9815,6 +9818,9 @@ function QuestDiary() {
               <TabsTrigger value="discoveries" className="shrink-0 p-2.5 rounded data-[state=active]:bg-secondary data-[state=active]:shadow-inner text-muted-foreground data-[state=active]:text-foreground transition-all" data-testid="tab-discoveries" title="Descubrimientos">
                 <Telescope className="h-5 w-5" />
               </TabsTrigger>
+              <TabsTrigger value="struggles" className="shrink-0 p-2.5 rounded data-[state=active]:bg-secondary data-[state=active]:shadow-inner text-muted-foreground data-[state=active]:text-foreground transition-all" data-testid="tab-struggles" title="Me cuesta">
+                <Mountain className="h-5 w-5" />
+              </TabsTrigger>
               <TabsTrigger value="tools" className="shrink-0 p-2.5 rounded data-[state=active]:bg-secondary data-[state=active]:shadow-inner text-muted-foreground data-[state=active]:text-foreground transition-all" data-testid="tab-tools" title="Tools">
                 <Wrench className="h-5 w-5" />
               </TabsTrigger>
@@ -9914,6 +9920,10 @@ function QuestDiary() {
                     queryClient.invalidateQueries({ queryKey: ["/api/journal/discoveries"] });
                   }}
                 />
+              </TabsContent>
+
+              <TabsContent value="struggles" className="flex-1 min-h-0 min-w-0 mt-0">
+                <JournalStrugglesSection enabled={isDiaryOpen} />
               </TabsContent>
 
               <TabsContent value="strategies" className="flex-1 min-h-0 min-w-0 mt-0">

@@ -390,6 +390,30 @@ export const journalDiscoveries = pgTable("journal_discoveries", {
   skillId: varchar("skill_id"),
   title: text("title").notNull(),
   sentence: text("sentence").notNull().default(""),
+  // Área/quest asignada a mano al editarlo; manda sobre la que sale de skillId. Ver migrations/0082.
+  areaId: varchar("area_id"),
+  projectId: varchar("project_id"),
+});
+
+// "Me cuesta" del Journal: como journal_learnings (título + descripción) más cuánto cuesta
+// (nivel 0-5) y un estado que sale del nivel. Cada cambio de nivel/estado queda en `history`. Con estado
+// "no-me-cuesta" la entrada pasa a "Me dejaron de costar". Ver migrations/0083.
+export const STRUGGLE_STATUSES = ["me-cuesta-mucho", "me-cuesta-aun", "no-me-cuesta-tanto", "no-me-cuesta"] as const;
+export type StruggleStatus = (typeof STRUGGLE_STATUSES)[number];
+// El estado sale del nivel (0-5): 0 = no me cuesta, 1-2 = no me cuesta tanto, 3-4 = me cuesta
+// aún, 5 = me cuesta mucho aún.
+export const struggleStatusForLevel = (level: number): StruggleStatus =>
+  level <= 0 ? "no-me-cuesta" : level <= 2 ? "no-me-cuesta-tanto" : level <= 4 ? "me-cuesta-aun" : "me-cuesta-mucho";
+export type StruggleHistoryEntry = { at: string; field: "level" | "status"; from: number | string | null; to: number | string };
+export const journalStruggles = pgTable("journal_struggles", {
+  id: varchar("id").primaryKey(),
+  userId: varchar("user_id").references(() => users.id, { onDelete: "cascade" }),
+  title: text("title").notNull(),
+  sentence: text("sentence").notNull().default(""),
+  level: integer("level").notNull().default(3),
+  status: text("status").$type<StruggleStatus>().notNull().default("me-cuesta-aun"),
+  history: jsonb("history").notNull().$type<StruggleHistoryEntry[]>().default([]),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
 // "Preguntas" del Journal: misma forma que journal_strategies (título + descripción, nodo
@@ -1065,6 +1089,9 @@ export const insertJournalStrategySchema = createInsertSchema(journalStrategies)
 export const insertJournalDiscoverySchema = createInsertSchema(journalDiscoveries).omit({ id: true }).extend({
   skillId: z.string().min(1).nullable().optional(),
 });
+export const insertJournalStruggleSchema = createInsertSchema(journalStruggles).omit({ id: true, history: true, createdAt: true, status: true }).extend({
+  level: z.number().int().min(0).max(5).optional(),
+});
 export const insertJournalQuestionSchema =createInsertSchema(journalQuestions).omit({ id: true }).extend({
   skillId: z.string().min(1).nullable().optional(),
 });
@@ -1225,6 +1252,8 @@ export type InsertJournalStrategy = z.infer<typeof insertJournalStrategySchema>;
 export type JournalStrategy = typeof journalStrategies.$inferSelect;
 export type InsertJournalDiscovery = z.infer<typeof insertJournalDiscoverySchema>;
 export type JournalDiscovery = typeof journalDiscoveries.$inferSelect;
+export type InsertJournalStruggle = z.infer<typeof insertJournalStruggleSchema>;
+export type JournalStruggle = typeof journalStruggles.$inferSelect;
 export type InsertJournalQuestion = z.infer<typeof insertJournalQuestionSchema>;
 export type JournalQuestion = typeof journalQuestions.$inferSelect;
 export type InsertJournalTool = z.infer<typeof insertJournalToolSchema>;

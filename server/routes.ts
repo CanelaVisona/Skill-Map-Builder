@@ -3,7 +3,7 @@ import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { db } from "./db";
 import { eq } from "drizzle-orm";
-import { insertAreaSchema, insertSkillSchema, insertProjectSchema, insertJournalCharacterSchema, insertJournalPlaceSchema, insertJournalShadowSchema, insertJournalShadowPageSchema, insertProfileValueSchema, insertProfileLikeSchema, insertJournalLearningSchema, insertJournalStrategySchema, insertJournalDiscoverySchema, insertJournalQuestionSchema, insertJournalToolSchema, insertJournalThoughtSchema, insertProfileMissionSchema, insertProfileAboutEntrySchema, insertProfileConceptSchema, insertProfileLimitingBeliefSchema, insertProfileExperienceSchema, insertProfileContributionSchema, insertUserSkillsProgressSchema, insertSourceDescriptionSchema, insertSourceGrowthSchema, insertSourceObjectiveSchema, insertSourceBeliefSchema, insertSourceVisionSchema, insertSourcePowersSchema, insertSourceBugSchema, insertSourceBugRecordSchema, insertNodeErrorSchema, insertGlobalSkillSchema, insertHabitSchema, insertHabitRecordSchema, insertSpaceRepetitionPracticeSchema, insertRewiringTrackerSchema, STRATEGY_LABELS, type StrategyLabel, type JournalStrategy, type InsertSpaceRepetitionPractice, type SpaceRepetitionPractice, type RewiringTracker, skills, areas, projects, spaceRepetitionPractices } from "@shared/schema";
+import { insertAreaSchema, insertSkillSchema, insertProjectSchema, insertJournalCharacterSchema, insertJournalPlaceSchema, insertJournalShadowSchema, insertJournalShadowPageSchema, insertProfileValueSchema, insertProfileLikeSchema, insertJournalLearningSchema, insertJournalStrategySchema, insertJournalDiscoverySchema, insertJournalStruggleSchema, struggleStatusForLevel, type StruggleHistoryEntry, insertJournalQuestionSchema, insertJournalToolSchema, insertJournalThoughtSchema, insertProfileMissionSchema, insertProfileAboutEntrySchema, insertProfileConceptSchema, insertProfileLimitingBeliefSchema, insertProfileExperienceSchema, insertProfileContributionSchema, insertUserSkillsProgressSchema, insertSourceDescriptionSchema, insertSourceGrowthSchema, insertSourceObjectiveSchema, insertSourceBeliefSchema, insertSourceVisionSchema, insertSourcePowersSchema, insertSourceBugSchema, insertSourceBugRecordSchema, insertNodeErrorSchema, insertGlobalSkillSchema, insertHabitSchema, insertHabitRecordSchema, insertSpaceRepetitionPracticeSchema, insertRewiringTrackerSchema, STRATEGY_LABELS, type StrategyLabel, type JournalStrategy, type InsertSpaceRepetitionPractice, type SpaceRepetitionPractice, type RewiringTracker, skills, areas, projects, spaceRepetitionPractices } from "@shared/schema";
 import { fromError } from "zod-validation-error";
 import { z } from "zod";
 import cookieParser from "cookie-parser";
@@ -3586,9 +3586,21 @@ export async function registerRoutes(
         filtered = discoveries.filter(d => d.skillId === skillId);
       } else if (areaId || projectId) {
         const scopeSkillIds = new Set(await storage.getAllSkillIdsInScope({ areaId, projectId }));
-        filtered = discoveries.filter(d => d.skillId != null && scopeSkillIds.has(d.skillId));
+        // Un descubrimiento asignado a mano a un área/quest cuenta solo para esa.
+        filtered = discoveries.filter(d => d.areaId || d.projectId
+          ? (areaId ? d.areaId === areaId : d.projectId === projectId)
+          : d.skillId != null && scopeSkillIds.has(d.skillId));
       }
-      res.json(filtered);
+      // El Journal agrupa por área/quest: se resuelve acá porque el nodo puede ser un sub-nodo
+      // que el front no tiene cargado (igual que en /api/journal/questions).
+      const scopes = await storage.getSkillRootScopes(
+        Array.from(new Set(filtered.map(d => d.skillId).filter((id): id is string => !!id)))
+      );
+      res.json(filtered.map(d => {
+        if (d.areaId || d.projectId) return d;
+        const scope = d.skillId ? scopes.get(d.skillId) : undefined;
+        return { ...d, areaId: scope?.areaId || null, projectId: scope?.projectId || null };
+      }));
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }
@@ -3620,12 +3632,96 @@ export async function registerRoutes(
       const data: any = {};
       if (title !== undefined) data.title = title;
       if (sentence !== undefined) data.sentence = sentence;
+      if (req.body.areaId !== undefined) data.areaId = req.body.areaId;
+      if (req.body.projectId !== undefined) data.projectId = req.body.projectId;
       const discovery = await storage.updateJournalDiscovery(req.params.id, data);
       if (!discovery) {
         res.status(404).json({ message: "Descubrimiento no encontrado" });
         return;
       }
       res.json(discovery);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Journal - Me cuesta (ver journal_struggles en schema.ts). Cada cambio de nivel/estado se
+  // agrega a `history` acá en el server.
+  app.get("/api/journal/struggles", requireAuth, async (req, res) => {
+    try {
+      res.json(await storage.getJournalStruggles(req.userId!));
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/journal/struggles", requireAuth, async (req, res) => {
+    try {
+      const validated = insertJournalStruggleSchema.parse({ ...req.body, userId: req.userId });
+      const at = new Date().toISOString();
+      const level = validated.level ?? 3;
+      const status = struggleStatusForLevel(level);
+      const history: StruggleHistoryEntry[] = [
+        { at, field: "level", from: null, to: level },
+        { at, field: "status", from: null, to: status },
+      ];
+      const struggle = await storage.createJournalStruggle({ ...validated, level, status, history });
+      res.status(201).json(struggle);
+    } catch (error: any) {
+      const validationError = fromError(error);
+      res.status(400).json({ message: validationError.toString() });
+    }
+  });
+
+  app.delete("/api/journal/struggles/:id", requireAuth, async (req, res) => {
+    try {
+      const existing = await storage.getJournalStruggle(req.params.id);
+      if (!existing || existing.userId !== req.userId) {
+        res.status(404).json({ message: "Entrada no encontrada" });
+        return;
+      }
+      await storage.deleteJournalStruggle(req.params.id);
+      res.status(204).send();
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.patch("/api/journal/struggles/:id", requireAuth, async (req, res) => {
+    try {
+      const existing = await storage.getJournalStruggle(req.params.id);
+      if (!existing || existing.userId !== req.userId) {
+        res.status(404).json({ message: "Entrada no encontrada" });
+        return;
+      }
+      // El estado no se manda: sale del nivel (ver struggleStatusForLevel).
+      const { title, sentence, level } = req.body;
+      const data: any = {};
+      if (typeof title === "string") data.title = title;
+      if (typeof sentence === "string") data.sentence = sentence;
+      const at = new Date().toISOString();
+      const history: StruggleHistoryEntry[] = [...(existing.history ?? [])];
+      if (level !== undefined) {
+        if (!Number.isInteger(level) || level < 0 || level > 5) {
+          res.status(400).json({ message: "El nivel tiene que ser un entero del 0 al 5" });
+          return;
+        }
+        if (level !== existing.level) {
+          data.level = level;
+          history.push({ at, field: "level", from: existing.level, to: level });
+        }
+        const status = struggleStatusForLevel(level);
+        if (status !== existing.status) {
+          data.status = status;
+          history.push({ at, field: "status", from: existing.status, to: status });
+        }
+      }
+      if (history.length !== (existing.history ?? []).length) data.history = history;
+      if (Object.keys(data).length === 0) {
+        res.json(existing);
+        return;
+      }
+      res.json(await storage.updateJournalStruggle(req.params.id, data));
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }
