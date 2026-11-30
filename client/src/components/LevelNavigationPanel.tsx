@@ -63,62 +63,72 @@ export function LevelNavigationPanel({
               const isActive = level.id === activeLevelId;
               const showLabel = isRailHovered;
               const displayTitle = `Lvl ${index + 1} › ${level.title}`;
-              const fullTitle = level.cumbre
-                ? `${displayTitle} · Cumbre${level.cumbre.reached ? " alcanzada" : ""}: ${level.cumbre.title}`
-                : displayTitle;
+              const labelCls = [
+                "pointer-events-none absolute top-1/2 -translate-y-1/2",
+                "whitespace-nowrap text-[11px] font-level font-bold",
+                "transition-all duration-150",
+                labelOffsetClass,
+                showLabel ? "opacity-100 translate-x-0" : "opacity-0 translate-x-1",
+              ].join(" ");
+              const cumbreTitle = level.cumbre
+                ? `Cumbre${level.cumbre.reached ? " alcanzada" : ""}: ${level.cumbre.title}`
+                : "";
 
               return (
-                // Con cumbre la fila es más alta: su pastilla va debajo de la del nivel.
-                <li key={level.id} className={["relative", level.cumbre ? "h-[52px]" : "h-6"].join(" ")}>
-                  <button
-                    type="button"
-                    onClick={() => onSelect(level.id)}
-                    className="group relative block h-full w-full cursor-pointer"
-                    aria-label={fullTitle}
-                    title={fullTitle}
-                  >
-                    <span
-                      className={[
-                        `absolute ${lineOffsetClass} -translate-y-1/2 rounded-full transition-all duration-200`,
-                        // La raya queda a la altura de la pastilla del nivel (primer renglón).
-                        level.cumbre ? "top-3" : "top-1/2",
-                        level.cumbre
-                          ? (isActive ? "w-4 h-0.5 bg-emerald-400" : "w-3 h-0.5 bg-emerald-500/85 group-hover:w-4 group-hover:bg-emerald-400")
-                          : (isActive ? "w-4 h-px bg-zinc-100" : "w-3 h-px bg-zinc-300/85 group-hover:w-4 group-hover:bg-zinc-100"),
-                      ].join(" ")}
-                    />
-                  </button>
-
-                  {/* Etiqueta del nivel y, debajo, la de la cumbre. */}
-                  <div
-                    className={[
-                      "pointer-events-none absolute",
-                      level.cumbre ? "top-0" : "top-1/2 -translate-y-1/2",
-                      "flex flex-col gap-1 whitespace-nowrap text-[11px] font-level font-bold",
-                      isLeft ? "items-start" : "items-end",
-                      "transition-all duration-150",
-                      labelOffsetClass,
-                      showLabel ? "opacity-100 translate-x-0" : "opacity-0 translate-x-1",
-                    ].join(" ")}
-                  >
-                    <span className="max-w-[220px] truncate rounded-md bg-zinc-800/95 px-2 py-1 text-zinc-100 shadow-[0_8px_22px_rgba(0,0,0,0.35)]">
-                      {displayTitle}
-                    </span>
-                    {level.cumbre && (
+                <React.Fragment key={level.id}>
+                  <li className="relative h-6">
+                    <button
+                      type="button"
+                      onClick={() => onSelect(level.id)}
+                      className="group relative block h-full w-full cursor-pointer"
+                      aria-label={displayTitle}
+                      title={displayTitle}
+                    >
                       <span
                         className={[
+                          `absolute ${lineOffsetClass} top-1/2 h-px -translate-y-1/2 rounded-full transition-all duration-200`,
+                          isActive ? "w-4 bg-zinc-100" : "w-3 bg-zinc-300/85 group-hover:w-4 group-hover:bg-zinc-100",
+                        ].join(" ")}
+                      />
+                    </button>
+                    <div className={[labelCls, "max-w-[220px] truncate rounded-md px-2 py-1 bg-zinc-800/95 text-zinc-100 shadow-[0_8px_22px_rgba(0,0,0,0.35)]"].join(" ")}>
+                      {displayTitle}
+                    </div>
+                  </li>
+
+                  {/* La cumbre que cierra este nivel: una fila más del riel, con raya verde. */}
+                  {level.cumbre && (
+                    <li className="relative h-6" data-testid="level-nav-cumbre">
+                      <button
+                        type="button"
+                        onClick={() => onSelect(level.id)}
+                        className="group relative block h-full w-full cursor-pointer"
+                        aria-label={cumbreTitle}
+                        title={cumbreTitle}
+                      >
+                        <span
+                          className={[
+                            `absolute ${lineOffsetClass} top-1/2 h-px -translate-y-1/2 rounded-full transition-all duration-200`,
+                            level.cumbre.reached
+                              ? "w-3 bg-emerald-400 group-hover:w-4"
+                              : "w-3 bg-emerald-500/70 group-hover:w-4 group-hover:bg-emerald-400",
+                          ].join(" ")}
+                        />
+                      </button>
+                      <div
+                        className={[
+                          labelCls,
                           "flex max-w-[220px] items-center gap-1 rounded-md border border-emerald-500/40 bg-zinc-800/95 px-2 py-1",
                           "shadow-[0_8px_22px_rgba(0,0,0,0.35)]",
                           level.cumbre.reached ? "text-emerald-400" : "text-emerald-400/80",
                         ].join(" ")}
-                        data-testid="level-nav-cumbre"
                       >
                         <Flag className="h-3 w-3 flex-shrink-0 fill-current" />
                         <span className="truncate">{level.cumbre.title}</span>
-                      </span>
-                    )}
-                  </div>
-                </li>
+                      </div>
+                    </li>
+                  )}
+                </React.Fragment>
               );
             })}
           </ul>
