@@ -1,6 +1,6 @@
 import type { Express, Request, Response, NextFunction } from "express";
 import { createServer, type Server } from "http";
-import { storage } from "./storage";
+import { storage, isPreviousLevelCompleted } from "./storage";
 import { db } from "./db";
 import { eq } from "drizzle-orm";
 import { insertAreaSchema, insertSkillSchema, insertProjectSchema, insertJournalCharacterSchema, insertJournalPlaceSchema, insertJournalShadowSchema, insertJournalShadowPageSchema, insertProfileValueSchema, insertProfileLikeSchema, insertJournalLearningSchema, insertJournalStrategySchema, insertJournalDiscoverySchema, insertJournalStruggleSchema, struggleStatusForLevel, type StruggleHistoryEntry, insertJournalQuestionSchema, insertJournalToolSchema, insertJournalThoughtSchema, insertProfileMissionSchema, insertProfileAboutEntrySchema, insertProfileConceptSchema, insertProfileLimitingBeliefSchema, insertProfileExperienceSchema, insertProfileContributionSchema, insertUserSkillsProgressSchema, insertSourceDescriptionSchema, insertSourceGrowthSchema, insertSourceObjectiveSchema, insertSourceBeliefSchema, insertSourceVisionSchema, insertSourcePowersSchema, insertSourceBugSchema, insertSourceBugRecordSchema, insertNodeErrorSchema, insertGlobalSkillSchema, insertHabitSchema, insertHabitRecordSchema, insertSpaceRepetitionPracticeSchema, insertRewiringTrackerSchema, STRATEGY_LABELS, type StrategyLabel, type JournalStrategy, type InsertSpaceRepetitionPractice, type SpaceRepetitionPractice, type RewiringTracker, skills, areas, projects, spaceRepetitionPractices } from "@shared/schema";
@@ -2527,7 +2527,12 @@ export async function registerRoutes(
         // actually the next level to unlock. Calls that pre-stage a future locked level
         // (level far ahead of unlockedLevel) must not overwrite unlockedLevel.
         // Keep nextLevelToAssign at least 3 levels ahead to allow future level generation
-        const shouldUnlock = level <= existingArea.unlockedLevel + 1;
+        // Only a real level-up unlocks: the immediate next level, and only once the current
+        // one is completed. The Designer's "add level" (and other staging calls) can land on
+        // an existing next level while the current one is unfinished - that must not unlock it.
+        const shouldUnlock = level === existingArea.unlockedLevel + 1
+          && await isPreviousLevelCompleted(level, { areaId });
+        const levelIsOpen = shouldUnlock || level <= existingArea.unlockedLevel;
         const updatedArea = await storage.updateArea(areaId, {
           ...(shouldUnlock ? { unlockedLevel: level } : {}),
           nextLevelToAssign: level + 3
@@ -2543,9 +2548,10 @@ export async function registerRoutes(
           await storage.updateSkill(firstNode.id, { status: "mastered", title: "" });
         }
         
-        // Since node 1 is mastered, node 2 should be available to unlock
+        // Since node 1 is mastered, node 2 should be available to unlock - but only in an
+        // open level; a still-blocked future level keeps every node locked.
         const secondNode = sortedSkills[1];
-        if (secondNode && secondNode.status === "locked") {
+        if (levelIsOpen && secondNode && secondNode.status === "locked") {
           console.log(`[generate-level] Unlocking node 2 to available`);
           await storage.updateSkill(secondNode.id, { status: "available" });
         }
@@ -2871,7 +2877,10 @@ export async function registerRoutes(
         console.log(`[generate-level-project] Level already has nodes, returning existing`);
         // Only unlock if this is actually the next level; pre-staging a future locked
         // level must not overwrite unlockedLevel.
-        const shouldUnlock = level <= existingProject.unlockedLevel + 1;
+        // Only a real level-up unlocks - see the matching comment in the area version above.
+        const shouldUnlock = level === existingProject.unlockedLevel + 1
+          && await isPreviousLevelCompleted(level, { projectId });
+        const levelIsOpen = shouldUnlock || level <= existingProject.unlockedLevel;
         const updatedProject = await storage.updateProject(projectId, {
           ...(shouldUnlock ? { unlockedLevel: level } : {}),
           // Keep nextLevelToAssign at least 3 levels ahead (matches the area version of this
@@ -2892,9 +2901,10 @@ export async function registerRoutes(
           await storage.updateSkill(firstNode.id, { status: "mastered", title: "" });
         }
         
-        // Since node 1 is mastered, node 2 should be available to unlock
+        // Since node 1 is mastered, node 2 should be available to unlock - but only in an
+        // open level; a still-blocked future level keeps every node locked.
         const secondNode = sortedSkills[1];
-        if (secondNode && secondNode.status === "locked") {
+        if (levelIsOpen && secondNode && secondNode.status === "locked") {
           console.log(`[generate-level-project] Unlocking node 2 to available`);
           await storage.updateSkill(secondNode.id, { status: "available" });
         }

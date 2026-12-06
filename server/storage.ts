@@ -417,6 +417,22 @@ export interface IStorage {
   upsertLifeGoals(userId: string, sourceType: "area" | "project", sourceId: string, data: { shortTerm: LifeGoalItem[]; mediumTerm: LifeGoalItem[]; longTerm: LifeGoalItem[]; completed: CompletedLifeGoal[] }): Promise<LifeGoalsRow>;
 }
 
+// ¿El nivel anterior a `level` ya está completo (todos sus nodos confirmados)? Solo así un
+// nivel se puede desbloquear: crear o volver a abrir un nivel desde el Skill Designer
+// ("agregar nivel") o al crear la quest NO es subir de nivel. El nivel 1 no tiene anterior.
+export async function isPreviousLevelCompleted(
+  level: number,
+  parent: { areaId?: string; projectId?: string },
+): Promise<boolean> {
+  if (level <= 1) return true;
+  const prev = await db.select({ status: skills.status }).from(skills).where(and(
+    eq(skills.level, level - 1),
+    isNull(skills.parentSkillId),
+    parent.areaId ? eq(skills.areaId, parent.areaId) : eq(skills.projectId, parent.projectId!),
+  ));
+  return prev.length > 0 && prev.every(s => s.status === "mastered");
+}
+
 export class DbStorage implements IStorage {
   // Users
   async createUser(username: string, password: string): Promise<User> {
@@ -1165,7 +1181,11 @@ export class DbStorage implements IStorage {
     // unlockedLevel) must not overwrite unlockedLevel, or the designer window ends
     // up centered on a level the user hasn't actually unlocked.
     const [currentArea] = await db.select().from(areas).where(eq(areas.id, areaId));
-    const shouldUnlock = currentArea != null && level <= currentArea.unlockedLevel + 1;
+    // Además el nivel anterior tiene que estar completo: "agregar nivel" en el Designer llama
+    // a esto con el nivel siguiente aunque el actual no esté terminado.
+    const shouldUnlock = currentArea != null && level === currentArea.unlockedLevel + 1
+      && await isPreviousLevelCompleted(level, { areaId });
+    const levelIsOpen = currentArea != null && (shouldUnlock || level <= currentArea.unlockedLevel);
 
     // Use a transaction to ensure atomicity
     await db.transaction(async (tx) => {
@@ -1201,7 +1221,8 @@ export class DbStorage implements IStorage {
           nodeStatus = "mastered";
         } else if (isSecondNode) {
           nodeTitle = "Asigná un paso";
-          nodeStatus = "available";
+          // solo en un nivel abierto; en un nivel futuro (bloqueado) queda bloqueado
+          nodeStatus = levelIsOpen ? "available" : "locked";
         } else {
           nodeTitle = "Asigná un paso";
           nodeStatus = "locked";
@@ -1251,7 +1272,10 @@ export class DbStorage implements IStorage {
     // Only treat this as a real level-up if `level` is the immediate next level.
     // Calls that pre-stage a future locked level must not overwrite unlockedLevel.
     const [currentProject] = await db.select().from(projects).where(eq(projects.id, projectId));
-    const shouldUnlock = currentProject != null && level <= currentProject.unlockedLevel + 1;
+    // Además el nivel anterior tiene que estar completo (ver generateLevelWithSkills).
+    const shouldUnlock = currentProject != null && level === currentProject.unlockedLevel + 1
+      && await isPreviousLevelCompleted(level, { projectId });
+    const levelIsOpen = currentProject != null && (shouldUnlock || level <= currentProject.unlockedLevel);
 
     // NOTE: currentXp is NOT incremented here. Node 1 of every level is an
     // auto-mastered, non-clickable decoration node (see isFirstNode below) -
@@ -1285,7 +1309,8 @@ export class DbStorage implements IStorage {
           nodeStatus = "mastered";
         } else if (isSecondNode) {
           nodeTitle = "Asigná un paso";
-          nodeStatus = "available";
+          // solo en un nivel abierto; en un nivel futuro (bloqueado) queda bloqueado
+          nodeStatus = levelIsOpen ? "available" : "locked";
         } else {
           nodeTitle = "Asigná un paso";
           nodeStatus = "locked";

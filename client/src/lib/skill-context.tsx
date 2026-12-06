@@ -322,6 +322,14 @@ function computeLevelSwapYUpdates(
 // Nodos todavía sin nombre (los que se crean vacíos al armar un nivel o con un título por
 // defecto): una tarea nueva puede ocupar el lugar de uno de ellos en vez de sumar un nodo más.
 const UNNAMED_NODE_TITLES = new Set(["", "?", "Asigná un paso", "Next challenge", "Next objetive quest", "Objective quest"]);
+// POST /api/projects ya crea los niveles 1 a 4 y los devuelve en newProject.skills; la llamada a
+// generate-level de después solo devuelve el nivel 1. Usar solo esa respuesta dejaba al Designer
+// viendo un único nivel (y su "agregar nivel" apuntaba al nivel 2, que ya existía).
+function withAllCreatedLevels(newProject: { skills?: Skill[] }, levelOneSkills: Skill[]): Skill[] {
+  const ids = new Set(levelOneSkills.map(s => s.id));
+  return [...levelOneSkills, ...(newProject.skills ?? []).filter(s => !ids.has(s.id) && s.level !== 1)];
+}
+
 export const isUnnamedNode = (s: Pick<Skill, "status" | "isFinalNode" | "title">) =>
   s.status !== "mastered" && !s.isFinalNode && UNNAMED_NODE_TITLES.has((s.title || "").trim());
 
@@ -2688,9 +2696,9 @@ export function SkillTreeProvider({ children }: { children: React.ReactNode }): 
       
       if (generateResponse.ok) {
         const { createdSkills } = await generateResponse.json();
-        setProjects(prev => [...prev, { ...newProject, skills: createdSkills }]);
+        setProjects(prev => [...prev, { ...newProject, skills: withAllCreatedLevels(newProject, createdSkills) }]);
       } else {
-        setProjects(prev => [...prev, { ...newProject, skills: [] }]);
+        setProjects(prev => [...prev, { ...newProject, skills: newProject.skills ?? [] }]);
       }
       
       handleSetActiveProjectId(newProject.id);
@@ -2728,9 +2736,9 @@ export function SkillTreeProvider({ children }: { children: React.ReactNode }): 
       
       if (generateResponse.ok) {
         const { createdSkills } = await generateResponse.json();
-        setProjects(prev => [...prev, { ...newProject, skills: createdSkills }]);
+        setProjects(prev => [...prev, { ...newProject, skills: withAllCreatedLevels(newProject, createdSkills) }]);
       } else {
-        setProjects(prev => [...prev, { ...newProject, skills: [] }]);
+        setProjects(prev => [...prev, { ...newProject, skills: newProject.skills ?? [] }]);
       }
       
       handleSetActiveProjectId(newProject.id);
@@ -2782,9 +2790,9 @@ export function SkillTreeProvider({ children }: { children: React.ReactNode }): 
           createdSkills[0].title = firstNodeTitle;
           createdSkills[0].description = firstNodeAction;
         }
-        setProjects(prev => [...prev, { ...newProject, skills: createdSkills }]);
+        setProjects(prev => [...prev, { ...newProject, skills: withAllCreatedLevels(newProject, createdSkills) }]);
       } else {
-        setProjects(prev => [...prev, { ...newProject, skills: [] }]);
+        setProjects(prev => [...prev, { ...newProject, skills: newProject.skills ?? [] }]);
       }
       
       handleSetActiveProjectId(newProject.id);
@@ -2822,9 +2830,9 @@ export function SkillTreeProvider({ children }: { children: React.ReactNode }): 
       
       if (generateResponse.ok) {
         const { createdSkills } = await generateResponse.json();
-        setProjects(prev => [...prev, { ...newProject, skills: createdSkills }]);
+        setProjects(prev => [...prev, { ...newProject, skills: withAllCreatedLevels(newProject, createdSkills) }]);
       } else {
-        setProjects(prev => [...prev, { ...newProject, skills: [] }]);
+        setProjects(prev => [...prev, { ...newProject, skills: newProject.skills ?? [] }]);
       }
       
       handleSetActiveProjectId(newProject.id);
