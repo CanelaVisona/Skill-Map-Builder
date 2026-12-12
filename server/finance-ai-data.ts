@@ -58,7 +58,12 @@ export async function financeSnapshot(userId: string) {
 
   return {
     nota: "Todos los montos están en dólares (USD). Para pasarlos a pesos usá la cotización del mes.",
-    cotizacion_dolar_en_pesos: [...rates].sort(byMonth).map((r) => ({ mes: ym(r.year, r.month), pesos_por_dolar: r.rate })),
+    // Cotización de cada mes = promedio de los precios anotados en el calendario del dólar.
+    cotizacion_dolar_en_pesos: [...rates].sort(byMonth).map((r) => {
+      const prices = (r.prices || []).filter((n) => n > 0);
+      const avg = prices.length ? prices.reduce((a, n) => a + n, 0) / prices.length : r.rate;
+      return { mes: ym(r.year, r.month), pesos_por_dolar: r2(avg) };
+    }),
     presupuesto_mensual: Array.from(budget.values())
       .sort(byMonth)
       .map((m) => ({ mes: ym(m.year, m.month), gastos_fijos: r2(m.fixed), gastos_variables: r2(m.variable), ahorro: r2(m.savings) })),

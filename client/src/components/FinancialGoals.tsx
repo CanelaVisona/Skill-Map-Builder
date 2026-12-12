@@ -71,22 +71,30 @@ const MONTH_NAMES = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Se
 // ---------- helpers ----------
 
 const moneyFormatter = new Intl.NumberFormat("es-AR", { maximumFractionDigits: 0 });
+// Cotizaciones con hasta 2 decimales (el promedio de varios precios casi nunca es redondo).
+const rateFormatter = new Intl.NumberFormat("es-AR", { maximumFractionDigits: 2 });
 function money(n: number): string {
   return "$" + moneyFormatter.format(Math.round(n || 0));
 }
 function moneyUsd(n: number): string {
   return "US$" + moneyFormatter.format(Math.round(n || 0));
 }
+// Cotización de un mes = promedio exacto de los precios anotados ese mes en el calendario del
+// dólar (el campo `rate` guarda ese promedio redondeado; si un mes viejo no tiene precios, se usa).
+function monthAverageRate(r: DollarRate): number {
+  const prices = (r.prices || []).filter((n) => n > 0);
+  return prices.length ? prices.reduce((a, n) => a + n, 0) / prices.length : r.rate;
+}
 // Cotización a usar para un monto: la del mes puntual si se pasa año/mes y existe, si no la
 // última cargada (mayor año/mes registrado) como aproximación del valor actual.
 function dollarRateFor(rates: DollarRate[], year?: number, month?: number): number | null {
   if (year !== undefined && month !== undefined) {
     const exact = rates.find((r) => r.year === year && r.month === month);
-    if (exact) return exact.rate;
+    if (exact) return monthAverageRate(exact);
   }
   if (!rates.length) return null;
   const latest = rates.reduce((a, b) => (a.year * 12 + a.month > b.year * 12 + b.month ? a : b));
-  return latest.rate;
+  return monthAverageRate(latest);
 }
 // Todos los montos se anotan en dólares; este texto plano (para atributos title, toasts, etc.
 // donde no se puede usar JSX apilado) muestra el dólar primero y el peso entre paréntesis.
@@ -165,7 +173,8 @@ function CurrencyToggle({ currency, onChange, className }: { currency: AmountCur
 }
 // Cotización cargada exactamente para ese mes (sin caer en la de otro mes).
 function exactDollarRate(rates: DollarRate[], year: number, month: number): number | null {
-  return rates.find((r) => r.year === year && r.month === month)?.rate ?? null;
+  const r = rates.find((x) => x.year === year && x.month === month);
+  return r ? monthAverageRate(r) : null;
 }
 
 // Para los formularios que cargan varios meses a la vez: cada mes tiene su propia moneda y, si
@@ -3005,7 +3014,8 @@ interface AiImportApply {
   months: AiImportMonth[];
   newRates: { year: number; month: number; rate: number }[];
   // Ahorros del archivo que el usuario eligió sumar a una meta (en dólares), como aporte de ese mes.
-  goalSavings: { goalId: string; year: number; month: number; amount: number }[];
+  // holdingId = instrumento de la meta elegido ("" = el que ya tenía ese mes, o el primero).
+  goalSavings: { goalId: string; holdingId: string; year: number; month: number; amount: number }[];
 }
 
 // Nombres comparados sin mayúsculas, tildes ni espacios de más.
@@ -3016,25 +3026,42 @@ function normName(s: string): string {
 // Carga el aporte de un mes en una meta, igual que la línea de tiempo mensual: guarda el monto del
 // mes en monthlyProgress y mueve el saldo del instrumento por la diferencia con lo que ya había ese
 // mes (así importar dos veces el mismo mes no duplica la plata).
-function applyMonthlyToGoal(goal: FinancialGoal, year: number, month: number, amount: number): Pick<FinancialGoal, "monthlyProgress" | "holdings" | "history"> {
+// Si se elige otro instrumento que el que tenía ese mes, se saca de aquel y se pone en el nuevo.
+function applyMonthlyToGoal(
+  goal: FinancialGoal,
+  year: number,
+  month: number,
+  amount: number,
+  holdingId = "",
+): Pick<FinancialGoal, "monthlyProgress" | "holdings" | "history"> {
   const existing = Array.isArray(goal.monthlyProgress) ? goal.monthlyProgress : [];
   const idx = existing.findIndex((e) => e.year === year && e.month === month);
   const prev = idx >= 0 ? existing[idx] : null;
   let holdings = [...(goal.holdings || [])];
-  let target = holdings.find((h) => h.id === prev?.holdingId) || holdings[0];
+  // Cargas viejas sin instrumento guardado se habían sumado al primero.
+  const prevHolding = prev?.amount ? holdings.find((h) => h.id === prev.holdingId) || holdings[0] : undefined;
+  let target = holdings.find((h) => h.id === holdingId) || prevHolding || holdings[0];
   if (!target) {
     target = { id: genId(), instrument: "Aportes mensuales", broker: "", amount: 0 };
     holdings = [target];
   }
-  const delta = amount - (prev?.amount || 0);
+  const to = target;
   const monthlyProgress = [...existing];
-  const entry: FinancialGoalMonthlyEntry = { year, month, amount, holdingId: target.id };
+  const entry: FinancialGoalMonthlyEntry = { year, month, amount, holdingId: to.id };
   if (idx >= 0) monthlyProgress[idx] = entry;
   else monthlyProgress.push(entry);
   const history = [...(goal.history || [])];
-  if (delta) {
-    holdings = holdings.map((h) => (h.id === target!.id ? { ...h, amount: Math.max(0, (h.amount || 0) + delta) } : h));
-    history.push({ id: genId(), amount: delta, date: Date.now(), note: `Mes ${monthLabel(year, month)} (importado)`, inst: target.instrument, holdingId: target.id });
+  const note = `Mes ${monthLabel(year, month)} (importado)`;
+  const adjust = (h: Holding, by: number) => {
+    if (!by) return;
+    holdings = holdings.map((x) => (x.id === h.id ? { ...x, amount: Math.max(0, (x.amount || 0) + by) } : x));
+    history.push({ id: genId(), amount: by, date: Date.now(), note, inst: h.instrument, holdingId: h.id });
+  };
+  if (prevHolding && prevHolding.id !== to.id) {
+    adjust(prevHolding, -(prev?.amount || 0));
+    adjust(to, amount);
+  } else {
+    adjust(to, amount - (prev?.amount || 0));
   }
   return { monthlyProgress, holdings, history };
 }
@@ -3043,11 +3070,13 @@ function AiImportDialog({
   open,
   onOpenChange,
   goals,
+  incomeSources,
   onApply,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   goals: FinancialGoal[];
+  incomeSources: IncomeSource[];
   onApply: (data: AiImportApply) => void;
 }) {
   const rates = useDollarRates();
@@ -3057,10 +3086,17 @@ function AiImportDialog({
   const [error, setError] = useState("");
   const [result, setResult] = useState<AiImportResult | null>(null);
   const [included, setIncluded] = useState<boolean[]>([]);
-  const [rateTexts, setRateTexts] = useState<string[]>([]);
+  // Cotización escrita a mano para cada mes (null = usar la del calendario del dólar, que se lee en
+  // vivo: si la anotás o la cambiás en el calendario con esta vista abierta, se actualiza sola).
+  const [rateOverrides, setRateOverrides] = useState<(string | null)[]>([]);
   // Meta elegida para cada ahorro del archivo ("mes-nombre" -> id de meta, "" = no sumar a ninguna).
   const [savingGoal, setSavingGoal] = useState<Record<string, string>>({});
   const savingKey = (m: { year: number; month: number }, name: string) => `${m.year}-${m.month}-${name}`;
+  // Instrumento de la meta elegido para cada ahorro ("" = automático).
+  const [savingHolding, setSavingHolding] = useState<Record<string, string>>({});
+  // Fuente de ingreso a la que se suma cada ingreso del archivo (id de una existente, o "new" = crear
+  // una nueva con el nombre del archivo).
+  const [incomeTarget, setIncomeTarget] = useState<Record<string, string>>({});
 
   useEffect(() => {
     if (!open) return;
@@ -3091,12 +3127,15 @@ function AiImportDialog({
         }),
       );
       setSavingGoal(choices);
-      setRateTexts(
-        data.months.map((m) => {
-          const rate = exactDollarRate(rates, m.year, m.month) ?? dollarRateFor(rates);
-          return rate ? moneyFormatter.format(rate) : "";
+      setSavingHolding({});
+      const incomeChoices: Record<string, string> = {};
+      data.months.forEach((m) =>
+        m.incomes.forEach((s) => {
+          incomeChoices[savingKey(m, s.name)] = incomeSources.find((x) => normName(x.name) === normName(s.name))?.id || "new";
         }),
       );
+      setIncomeTarget(incomeChoices);
+      setRateOverrides(data.months.map(() => null));
     } catch (e: any) {
       setError(e?.message || "No se pudo procesar el archivo.");
     } finally {
@@ -3106,8 +3145,20 @@ function AiImportDialog({
   };
 
   const isArs = result?.currency === "ARS";
-  const rateFor = (idx: number) => parseMoney(rateTexts[idx] || "");
-  const missingRate = !!result && isArs && result.months.some((_, i) => included[i] && !rateFor(i));
+  // Promedio de los precios anotados en el calendario para el mes del archivo (null si no hay).
+  const calendarRate = (idx: number) => (result ? exactDollarRate(rates, result.months[idx].year, result.months[idx].month) : null);
+  const rateFor = (idx: number) => {
+    const typed = rateOverrides[idx];
+    return typed !== null && typed !== undefined ? parseMoney(typed) : calendarRate(idx) || 0;
+  };
+  const rateText = (idx: number) => {
+    const typed = rateOverrides[idx];
+    if (typed !== null && typed !== undefined) return typed;
+    const cal = calendarRate(idx);
+    return cal ? rateFormatter.format(cal) : "";
+  };
+  const monthsMissingRate = result && isArs ? result.months.filter((_, i) => included[i] && !rateFor(i)) : [];
+  const missingRate = monthsMissingRate.length > 0;
   const anyIncluded = included.some(Boolean);
 
   const handleApply = () => {
@@ -3122,9 +3173,11 @@ function AiImportDialog({
       (m.savingsItems || []).forEach((it) => {
         const goalId = savingGoal[savingKey(m, it.name)];
         if (!goalId) return;
+        const holdingId = savingHolding[savingKey(m, it.name)] || "";
+        // La meta guarda un aporte por mes: varios ahorros del mismo mes a la misma meta se suman.
         const same = goalSavings.find((g) => g.goalId === goalId && g.year === m.year && g.month === m.month);
         if (same) same.amount = Math.round((same.amount + usd(it.amount)) * 100) / 100;
-        else goalSavings.push({ goalId, year: m.year, month: m.month, amount: usd(it.amount) });
+        else goalSavings.push({ goalId, holdingId, year: m.year, month: m.month, amount: usd(it.amount) });
       });
       months.push({
         ...m,
@@ -3133,9 +3186,13 @@ function AiImportDialog({
         savings: usd(m.savings),
         savingsItems: m.savingsItems.map((it) => ({ ...it, amount: usd(it.amount) })),
         categories: m.categories.map((c) => ({ ...c, amount: usd(c.amount) })),
-        incomes: m.incomes.map((s) => ({ ...s, amount: usd(s.amount) })),
+        // Ingresos asignados a una fuente existente toman su nombre y tipo, así se suman a esa fuente.
+        incomes: m.incomes.map((s) => {
+          const target = incomeSources.find((x) => x.id === incomeTarget[savingKey(m, s.name)]);
+          return { name: target ? target.name : s.name, kind: target ? (target.kind as IncomeSourceKind) : s.kind, amount: usd(s.amount) };
+        }),
       });
-      if (isArs && exactDollarRate(rates, m.year, m.month) === null) newRates.push({ year: m.year, month: m.month, rate: Math.round(rate) });
+      if (isArs && exactDollarRate(rates, m.year, m.month) === null) newRates.push({ year: m.year, month: m.month, rate });
     });
     onApply({ months, newRates, goalSavings });
   };
@@ -3190,7 +3247,7 @@ function AiImportDialog({
           <div className="space-y-3">
             <p className="text-xs text-muted-foreground">
               Montos del archivo en {isArs ? "pesos" : "dólares"}.
-              {isArs && " Se pasan a dólares con la cotización de cada mes (si el mes no tenía, se guarda la que pongas)."}
+              {isArs && " Se pasan a dólares con la cotización de cada mes: el promedio de los precios anotados en el calendario del dólar. Si un mes no tiene, escribila y se guarda en el calendario."}
             </p>
             {result.notes && <p className="text-xs rounded-lg bg-muted px-3 py-2">{result.notes}</p>}
 
@@ -3206,8 +3263,8 @@ function AiImportDialog({
                     <div className="flex items-center gap-1.5">
                       <span className="text-[11px] text-muted-foreground">Dólar</span>
                       <Input
-                        value={rateTexts[i] || ""}
-                        onChange={(e) => setRateTexts((v) => v.map((x, j) => (j === i ? e.target.value : x)))}
+                        value={rateText(i)}
+                        onChange={(e) => setRateOverrides((v) => v.map((x, j) => (j === i ? e.target.value : x)))}
                         placeholder="Cotización"
                         inputMode="decimal"
                         className="h-7 w-24 text-xs"
@@ -3228,27 +3285,57 @@ function AiImportDialog({
                   ))}
                 </div>
 
+                {isArs && exactDollarRate(rates, m.year, m.month) === null && (
+                  <p className="text-[11px] text-muted-foreground">Este mes no tiene cotización en el calendario del dólar: anotala arriba.</p>
+                )}
+
                 {(m.savingsItems || []).length > 0 && (
                   <div className="text-xs space-y-1">
-                    {m.savingsItems.map((it) => (
-                      <div key={it.name} className="flex items-center justify-between gap-2">
-                        <span className="truncate">
-                          Ahorro · {it.name} <span className="tabular-nums text-muted-foreground">{fmt(it.amount)}</span>
-                        </span>
-                        <select
-                          value={savingGoal[savingKey(m, it.name)] || ""}
-                          onChange={(e) => setSavingGoal((v) => ({ ...v, [savingKey(m, it.name)]: e.target.value }))}
-                          className="h-7 max-w-[55%] rounded-md border border-border bg-background px-1.5 text-xs"
-                        >
-                          <option value="">No sumar a una meta</option>
-                          {goals.map((g) => (
-                            <option key={g.id} value={g.id}>
-                              Sumar a {g.emoji} {g.name}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    ))}
+                    {m.savingsItems.map((it) => {
+                      const key = savingKey(m, it.name);
+                      const goal = goals.find((g) => g.id === savingGoal[key]);
+                      return (
+                        <div key={it.name} className="rounded-lg bg-muted/40 px-2 py-1.5 space-y-1">
+                          <div className="flex justify-between gap-2">
+                            <span className="truncate">Ahorro · {it.name}</span>
+                            <span className="tabular-nums">{fmt(it.amount)}</span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-muted-foreground">Asignar a</span>
+                            <select
+                              value={savingGoal[key] || ""}
+                              onChange={(e) => {
+                                setSavingGoal((v) => ({ ...v, [key]: e.target.value }));
+                                setSavingHolding((v) => ({ ...v, [key]: "" }));
+                              }}
+                              className="h-7 rounded-md border border-border bg-background px-1.5 text-xs"
+                            >
+                              <option value="">Ninguna meta (solo presupuesto)</option>
+                              {goals.map((g) => (
+                                <option key={g.id} value={g.id}>
+                                  {g.emoji} {g.name}
+                                </option>
+                              ))}
+                            </select>
+                            {goal && goal.holdings.length > 0 && (
+                              <select
+                                value={savingHolding[key] || ""}
+                                onChange={(e) => setSavingHolding((v) => ({ ...v, [key]: e.target.value }))}
+                                className="h-7 rounded-md border border-border bg-background px-1.5 text-xs"
+                              >
+                                <option value="">Instrumento: automático</option>
+                                {goal.holdings.map((h) => (
+                                  <option key={h.id} value={h.id}>
+                                    {h.instrument}
+                                    {h.broker ? ` (${h.broker})` : ""}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
 
@@ -3268,21 +3355,48 @@ function AiImportDialog({
 
                 {m.incomes.length > 0 && (
                   <div className="text-xs space-y-0.5">
-                    {m.incomes.map((s) => (
-                      <div key={s.name} className="flex justify-between gap-2">
-                        <span className="truncate">
-                          <span className="h-2 w-2 rounded-sm inline-block mr-1.5" style={{ background: incomeKindColor(s.kind) }} />
-                          Ingreso · {s.name} <span className="text-muted-foreground">({s.kind})</span>
-                        </span>
-                        <span className="tabular-nums">{fmt(s.amount)}</span>
-                      </div>
-                    ))}
+                    {m.incomes.map((s) => {
+                      const key = savingKey(m, s.name);
+                      return (
+                        <div key={s.name} className="rounded-lg bg-muted/40 px-2 py-1.5 space-y-1">
+                          <div className="flex justify-between gap-2">
+                            <span className="truncate">
+                              <span className="h-2 w-2 rounded-sm inline-block mr-1.5" style={{ background: incomeKindColor(s.kind) }} />
+                              Ingreso · {s.name}
+                            </span>
+                            <span className="tabular-nums">{fmt(s.amount)}</span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-muted-foreground">Sumar en</span>
+                            <select
+                              value={incomeTarget[key] || "new"}
+                              onChange={(e) => setIncomeTarget((v) => ({ ...v, [key]: e.target.value }))}
+                              className="h-7 rounded-md border border-border bg-background px-1.5 text-xs"
+                            >
+                              {incomeSources.map((x) => (
+                                <option key={x.id} value={x.id}>
+                                  {x.name} ({x.kind})
+                                </option>
+                              ))}
+                              <option value="new">
+                                Nuevo ingreso: {s.name} ({s.kind})
+                              </option>
+                            </select>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>
             ))}
 
-            {missingRate && <p className="text-xs text-destructive">Poné la cotización del dólar de cada mes para poder guardarlo.</p>}
+            {missingRate && (
+              <p className="text-xs text-destructive">
+                Falta la cotización de {monthsMissingRate.map((m) => `${monthLabel(m.year, m.month)} ${m.year}`).join(", ")}: anotala en el calendario del
+                dólar o escribila en el campo de ese mes.
+              </p>
+            )}
           </div>
         )}
 
@@ -3328,8 +3442,14 @@ const CHAT_SUGGESTIONS = [
 ];
 
 // Texto que describe una acción propuesta, con el equivalente en dólares si vino en pesos.
+// Los montos en pesos del chat se convierten con el promedio anotado para el mes actual.
+function currentMonthRate(rates: DollarRate[]): number | null {
+  const now = new Date();
+  return exactDollarRate(rates, now.getFullYear(), now.getMonth());
+}
+
 function describeChatAction(a: ChatAction, rates: DollarRate[]): string {
-  const rate = dollarRateFor(rates);
+  const rate = currentMonthRate(rates);
   const amt = (n: number) => (a.currency === "ARS" ? `${money(n)}${rate ? ` (≈ ${moneyUsd(n / rate)})` : ""}` : moneyUsd(n));
   const where = [a.instrument, a.broker && `(${a.broker})`].filter(Boolean).join(" ");
   const date = a.target_date ? dmy(new Date(`${a.target_date}T12:00:00`).getTime()) : "";
@@ -4995,7 +5115,10 @@ export default function FinancialGoals() {
         pick(m).forEach((item) => {
           const key = norm(item.name);
           const g = out.get(key) || { name: item.name.trim(), first: item, months: [] };
-          g.months.push({ year: m.year, month: m.month, amount: item.amount });
+          // Dos ítems del mismo mes que van al mismo lugar se suman (no se pisan).
+          const sameMonth = g.months.find((x) => x.year === m.year && x.month === m.month);
+          if (sameMonth) sameMonth.amount = Math.round((sameMonth.amount + item.amount) * 100) / 100;
+          else g.months.push({ year: m.year, month: m.month, amount: item.amount });
           out.set(key, g);
         }),
       );
@@ -5014,7 +5137,8 @@ export default function FinancialGoals() {
       else createIncomeSource.mutate({ name: g.name, kind: g.first.kind, months: filledMonths(g.months) });
     });
 
-    newRates.forEach((r) => createDollarRate.mutate({ ...r, prices: [r.rate] }));
+    // Se guarda en el calendario como un precio anotado ese mes (promedio = ese precio).
+    newRates.forEach((r) => createDollarRate.mutate({ year: r.year, month: r.month, rate: Math.round(r.rate), prices: [r.rate] }));
 
     // Ahorros asignados a metas: cada mes queda como aporte mensual de la meta.
     const byGoal = new Map<string, AiImportApply["goalSavings"]>();
@@ -5024,7 +5148,7 @@ export default function FinancialGoals() {
       if (!goal) return;
       let updated: FinancialGoal = goal;
       entries.forEach((e) => {
-        updated = { ...updated, ...applyMonthlyToGoal(updated, e.year, e.month, e.amount) };
+        updated = { ...updated, ...applyMonthlyToGoal(updated, e.year, e.month, e.amount, e.holdingId) };
       });
       updateGoal.mutate({ id: goal.id, data: { monthlyProgress: updated.monthlyProgress, holdings: updated.holdings, history: updated.history } });
     });
@@ -5236,8 +5360,11 @@ export default function FinancialGoals() {
   const handleChatAction = (a: ChatAction): string | null => {
     let rate = 1;
     if (a.currency === "ARS") {
-      const r = dollarRateFor(dollarRates);
-      if (!r) return "Para registrar montos en pesos cargá primero la cotización del dólar.";
+      const r = currentMonthRate(dollarRates);
+      if (!r) {
+        const now = new Date();
+        return `Para registrar montos en pesos anotá la cotización de ${monthLabel(now.getFullYear(), now.getMonth())} en el calendario del dólar.`;
+      }
       rate = r;
     }
     const usd = (n: number) => Math.round((n / rate) * 100) / 100;
@@ -5525,7 +5652,7 @@ export default function FinancialGoals() {
         }}
         onOpenCalendar={() => setDollarCalendarOpen(true)}
       />
-      <AiImportDialog open={aiImportOpen} onOpenChange={setAiImportOpen} goals={goals} onApply={handleAiImportApply} />
+      <AiImportDialog open={aiImportOpen} onOpenChange={setAiImportOpen} goals={goals} incomeSources={incomeSources} onApply={handleAiImportApply} />
       <DollarRateFormDialog open={dollarFormOpen} onOpenChange={setDollarFormOpen} target={dollarTarget} rates={dollarRates} onSubmit={handleDollarSubmit} />
       <DollarCalendarDialog rates={dollarRates} open={dollarCalendarOpen} onOpenChange={setDollarCalendarOpen} onEditMonth={openDollarEdit} />
     </div>

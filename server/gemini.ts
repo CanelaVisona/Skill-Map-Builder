@@ -17,7 +17,14 @@ export function getGemini(): GoogleGenAI {
   if (!process.env.GEMINI_API_KEY) {
     throw new FinanceAiError("Falta configurar GEMINI_API_KEY en el servidor para usar la IA.", 503);
   }
-  if (!client) client = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+  if (!client) {
+    client = new GoogleGenAI({
+      apiKey: process.env.GEMINI_API_KEY,
+      // En el plan gratis Gemini a veces responde "sobrecargado" (503) o "límite" (429) por unos
+      // segundos: se reintenta solo hasta 4 veces, esperando cada vez un poco más.
+      httpOptions: { retryOptions: { attempts: 4, initialDelay: 2, maxDelay: 20 } },
+    });
+  }
   return client;
 }
 
@@ -25,6 +32,7 @@ export function getGemini(): GoogleGenAI {
 export function toFinanceAiError(error: unknown): unknown {
   if (error instanceof FinanceAiError) return error;
   if (error instanceof ApiError) {
+    console.error(`[gemini] ${error.status}: ${error.message.slice(0, 500)}`);
     if (error.status === 400 && /api key/i.test(error.message)) {
       return new FinanceAiError("La clave de Gemini (GEMINI_API_KEY) no es válida.", 503);
     }

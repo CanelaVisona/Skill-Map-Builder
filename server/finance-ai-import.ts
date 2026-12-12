@@ -4,6 +4,7 @@
 // totales salen exactos aunque el reporte tenga cientos de filas.
 import type { Part } from "@google/genai";
 import ExcelJS from "exceljs";
+import JSZip from "jszip";
 import { z } from "zod";
 import { GEMINI_MODEL, FinanceAiError, getGemini, toFinanceAiError } from "./gemini";
 
@@ -108,9 +109,30 @@ export interface FinanceImportResult {
 
 // ---------- Archivo -> contenido para la IA ----------
 
+// Algunas apps exportan hojas con nombres que Excel no permite (ej. "Ingresos/Egresos") y exceljs
+// se niega a abrirlas. Antes de leer, se reemplazan esos caracteres en los nombres de hoja del
+// archivo. Solo cambia el nombre visible: los valores de las celdas quedan iguales.
+async function sanitizeSheetNames(buffer: Buffer): Promise<Buffer> {
+  const zip = await JSZip.loadAsync(buffer);
+  const file = zip.file("xl/workbook.xml");
+  if (!file) return buffer;
+  const xml = await file.async("string");
+  const fixed = xml.replace(/(<sheet\b[^>]*?\bname=")([^"]*)(")/g, (_m, pre: string, name: string, post: string) => {
+    const clean = name.replace(/[*?:\\/\[\]]/g, "-");
+    return pre + clean + post;
+  });
+  if (fixed === xml) return buffer;
+  zip.file("xl/workbook.xml", fixed);
+  return zip.generateAsync({ type: "nodebuffer" });
+}
+
 async function spreadsheetToText(buffer: Buffer): Promise<string> {
   const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.load(buffer as any);
+  try {
+    await workbook.xlsx.load((await sanitizeSheetNames(buffer)) as any);
+  } catch {
+    throw new FinanceAiError("No se pudo abrir el Excel. Probá guardarlo de nuevo como .xlsx o exportarlo como CSV.");
+  }
   const parts: string[] = [];
   workbook.eachSheet((sheet) => {
     const rows: string[] = [];
