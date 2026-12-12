@@ -17,6 +17,10 @@ import {
   Check,
   X,
   Repeat,
+  Sparkles,
+  Upload,
+  Loader2,
+  Send,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -2976,6 +2980,529 @@ function IncomeFormDialog({
   );
 }
 
+// ---------- importar con IA ----------
+
+// Lo que devuelve /api/finance/ai-import: los movimientos del archivo ya sumados por mes, en la
+// moneda del archivo (sin convertir).
+interface AiImportMonth {
+  year: number;
+  month: number; // 0-11
+  fixed: number;
+  variable: number;
+  savings: number;
+  savingsItems: { name: string; amount: number }[];
+  categories: { name: string; amount: number }[];
+  incomes: { name: string; kind: IncomeSourceKind; amount: number }[];
+  transactionCount: number;
+}
+interface AiImportResult {
+  currency: "ARS" | "USD";
+  months: AiImportMonth[];
+  notes: string;
+}
+// Lo que se guarda: montos ya en dólares, más la cotización usada si el mes no tenía una.
+interface AiImportApply {
+  months: AiImportMonth[];
+  newRates: { year: number; month: number; rate: number }[];
+  // Ahorros del archivo que el usuario eligió sumar a una meta (en dólares), como aporte de ese mes.
+  goalSavings: { goalId: string; year: number; month: number; amount: number }[];
+}
+
+// Nombres comparados sin mayúsculas, tildes ni espacios de más.
+function normName(s: string): string {
+  return s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+// Carga el aporte de un mes en una meta, igual que la línea de tiempo mensual: guarda el monto del
+// mes en monthlyProgress y mueve el saldo del instrumento por la diferencia con lo que ya había ese
+// mes (así importar dos veces el mismo mes no duplica la plata).
+function applyMonthlyToGoal(goal: FinancialGoal, year: number, month: number, amount: number): Pick<FinancialGoal, "monthlyProgress" | "holdings" | "history"> {
+  const existing = Array.isArray(goal.monthlyProgress) ? goal.monthlyProgress : [];
+  const idx = existing.findIndex((e) => e.year === year && e.month === month);
+  const prev = idx >= 0 ? existing[idx] : null;
+  let holdings = [...(goal.holdings || [])];
+  let target = holdings.find((h) => h.id === prev?.holdingId) || holdings[0];
+  if (!target) {
+    target = { id: genId(), instrument: "Aportes mensuales", broker: "", amount: 0 };
+    holdings = [target];
+  }
+  const delta = amount - (prev?.amount || 0);
+  const monthlyProgress = [...existing];
+  const entry: FinancialGoalMonthlyEntry = { year, month, amount, holdingId: target.id };
+  if (idx >= 0) monthlyProgress[idx] = entry;
+  else monthlyProgress.push(entry);
+  const history = [...(goal.history || [])];
+  if (delta) {
+    holdings = holdings.map((h) => (h.id === target!.id ? { ...h, amount: Math.max(0, (h.amount || 0) + delta) } : h));
+    history.push({ id: genId(), amount: delta, date: Date.now(), note: `Mes ${monthLabel(year, month)} (importado)`, inst: target.instrument, holdingId: target.id });
+  }
+  return { monthlyProgress, holdings, history };
+}
+
+function AiImportDialog({
+  open,
+  onOpenChange,
+  goals,
+  onApply,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  goals: FinancialGoal[];
+  onApply: (data: AiImportApply) => void;
+}) {
+  const rates = useDollarRates();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [fileName, setFileName] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [result, setResult] = useState<AiImportResult | null>(null);
+  const [included, setIncluded] = useState<boolean[]>([]);
+  const [rateTexts, setRateTexts] = useState<string[]>([]);
+  // Meta elegida para cada ahorro del archivo ("mes-nombre" -> id de meta, "" = no sumar a ninguna).
+  const [savingGoal, setSavingGoal] = useState<Record<string, string>>({});
+  const savingKey = (m: { year: number; month: number }, name: string) => `${m.year}-${m.month}-${name}`;
+
+  useEffect(() => {
+    if (!open) return;
+    setFileName("");
+    setLoading(false);
+    setError("");
+    setResult(null);
+  }, [open]);
+
+  const handleFile = async (file: File) => {
+    setFileName(file.name);
+    setError("");
+    setResult(null);
+    setLoading(true);
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      const res = await fetch("/api/finance/ai-import", { method: "POST", body: form });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(body?.message || "No se pudo procesar el archivo.");
+      const data = body as AiImportResult;
+      setResult(data);
+      setIncluded(data.months.map(() => true));
+      const choices: Record<string, string> = {};
+      data.months.forEach((m) =>
+        (m.savingsItems || []).forEach((it) => {
+          choices[savingKey(m, it.name)] = goals.find((g) => normName(g.name) === normName(it.name))?.id || "";
+        }),
+      );
+      setSavingGoal(choices);
+      setRateTexts(
+        data.months.map((m) => {
+          const rate = exactDollarRate(rates, m.year, m.month) ?? dollarRateFor(rates);
+          return rate ? moneyFormatter.format(rate) : "";
+        }),
+      );
+    } catch (e: any) {
+      setError(e?.message || "No se pudo procesar el archivo.");
+    } finally {
+      setLoading(false);
+      if (fileRef.current) fileRef.current.value = "";
+    }
+  };
+
+  const isArs = result?.currency === "ARS";
+  const rateFor = (idx: number) => parseMoney(rateTexts[idx] || "");
+  const missingRate = !!result && isArs && result.months.some((_, i) => included[i] && !rateFor(i));
+  const anyIncluded = included.some(Boolean);
+
+  const handleApply = () => {
+    if (!result || missingRate || !anyIncluded) return;
+    const months: AiImportMonth[] = [];
+    const newRates: AiImportApply["newRates"] = [];
+    const goalSavings: AiImportApply["goalSavings"] = [];
+    result.months.forEach((m, i) => {
+      if (!included[i]) return;
+      const rate = isArs ? rateFor(i) : 1;
+      const usd = (n: number) => Math.round((n / rate) * 100) / 100;
+      (m.savingsItems || []).forEach((it) => {
+        const goalId = savingGoal[savingKey(m, it.name)];
+        if (!goalId) return;
+        const same = goalSavings.find((g) => g.goalId === goalId && g.year === m.year && g.month === m.month);
+        if (same) same.amount = Math.round((same.amount + usd(it.amount)) * 100) / 100;
+        else goalSavings.push({ goalId, year: m.year, month: m.month, amount: usd(it.amount) });
+      });
+      months.push({
+        ...m,
+        fixed: usd(m.fixed),
+        variable: usd(m.variable),
+        savings: usd(m.savings),
+        savingsItems: m.savingsItems.map((it) => ({ ...it, amount: usd(it.amount) })),
+        categories: m.categories.map((c) => ({ ...c, amount: usd(c.amount) })),
+        incomes: m.incomes.map((s) => ({ ...s, amount: usd(s.amount) })),
+      });
+      if (isArs && exactDollarRate(rates, m.year, m.month) === null) newRates.push({ year: m.year, month: m.month, rate: Math.round(rate) });
+    });
+    onApply({ months, newRates, goalSavings });
+  };
+
+  const fmt = (n: number) => (isArs ? money(n) : moneyUsd(n));
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <Sparkles className="h-4 w-4 text-primary" /> Importar con IA
+          </DialogTitle>
+          <DialogDescription>
+            Subí el reporte de tus cuentas (PDF, Excel o CSV). La IA lee cada movimiento y completa gastos fijos, variables, ahorro, categorías e
+            ingresos de cada mes. Antes de guardar vas a ver lo que encontró.
+          </DialogDescription>
+        </DialogHeader>
+
+        <input
+          ref={fileRef}
+          type="file"
+          accept=".pdf,.xlsx,.csv,.tsv,.txt,application/pdf,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+          className="hidden"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) handleFile(f);
+          }}
+        />
+        <button
+          type="button"
+          disabled={loading}
+          onClick={() => fileRef.current?.click()}
+          className="w-full rounded-xl border-[1.5px] border-dashed border-border py-5 text-sm text-muted-foreground hover:bg-muted/50 transition-colors disabled:opacity-60 flex flex-col items-center gap-1.5"
+        >
+          {loading ? (
+            <>
+              <Loader2 className="h-5 w-5 animate-spin" />
+              <span>Leyendo {fileName}… puede tardar un minuto</span>
+            </>
+          ) : (
+            <>
+              <Upload className="h-5 w-5" />
+              <span>{fileName ? `Elegir otro archivo (${fileName})` : "Elegir archivo"}</span>
+            </>
+          )}
+        </button>
+
+        {error && <p className="text-sm text-destructive">{error}</p>}
+
+        {result && (
+          <div className="space-y-3">
+            <p className="text-xs text-muted-foreground">
+              Montos del archivo en {isArs ? "pesos" : "dólares"}.
+              {isArs && " Se pasan a dólares con la cotización de cada mes (si el mes no tenía, se guarda la que pongas)."}
+            </p>
+            {result.notes && <p className="text-xs rounded-lg bg-muted px-3 py-2">{result.notes}</p>}
+
+            {result.months.map((m, i) => (
+              <div key={`${m.year}-${m.month}`} className={`rounded-xl border border-border p-3 space-y-2 ${included[i] ? "" : "opacity-50"}`}>
+                <div className="flex items-center justify-between gap-2">
+                  <label className="flex items-center gap-2 font-medium text-sm capitalize cursor-pointer">
+                    <input type="checkbox" checked={!!included[i]} onChange={(e) => setIncluded((v) => v.map((x, j) => (j === i ? e.target.checked : x)))} />
+                    {monthLabel(m.year, m.month)} {m.year}
+                    <span className="text-xs text-muted-foreground font-normal normal-case">· {m.transactionCount} movimientos</span>
+                  </label>
+                  {isArs && (
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] text-muted-foreground">Dólar</span>
+                      <Input
+                        value={rateTexts[i] || ""}
+                        onChange={(e) => setRateTexts((v) => v.map((x, j) => (j === i ? e.target.value : x)))}
+                        placeholder="Cotización"
+                        inputMode="decimal"
+                        className="h-7 w-24 text-xs"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 text-xs">
+                  {BUDGET_CATEGORIES.map((c) => (
+                    <div key={c.key} className="rounded-lg bg-muted/60 px-2 py-1.5">
+                      <div className="text-muted-foreground flex items-center gap-1">
+                        <span className="h-2 w-2 rounded-sm" style={{ background: c.color }} />
+                        {c.label}
+                      </div>
+                      <div className="font-medium mt-0.5">{fmt(m[c.key])}</div>
+                    </div>
+                  ))}
+                </div>
+
+                {(m.savingsItems || []).length > 0 && (
+                  <div className="text-xs space-y-1">
+                    {m.savingsItems.map((it) => (
+                      <div key={it.name} className="flex items-center justify-between gap-2">
+                        <span className="truncate">
+                          Ahorro · {it.name} <span className="tabular-nums text-muted-foreground">{fmt(it.amount)}</span>
+                        </span>
+                        <select
+                          value={savingGoal[savingKey(m, it.name)] || ""}
+                          onChange={(e) => setSavingGoal((v) => ({ ...v, [savingKey(m, it.name)]: e.target.value }))}
+                          className="h-7 max-w-[55%] rounded-md border border-border bg-background px-1.5 text-xs"
+                        >
+                          <option value="">No sumar a una meta</option>
+                          {goals.map((g) => (
+                            <option key={g.id} value={g.id}>
+                              Sumar a {g.emoji} {g.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {m.categories.length > 0 && (
+                  <details className="text-xs">
+                    <summary className="cursor-pointer text-muted-foreground">{m.categories.length} categorías de gasto</summary>
+                    <div className="mt-1.5 space-y-0.5">
+                      {m.categories.map((c) => (
+                        <div key={c.name} className="flex justify-between gap-2">
+                          <span className="truncate">{c.name}</span>
+                          <span className="tabular-nums">{fmt(c.amount)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                )}
+
+                {m.incomes.length > 0 && (
+                  <div className="text-xs space-y-0.5">
+                    {m.incomes.map((s) => (
+                      <div key={s.name} className="flex justify-between gap-2">
+                        <span className="truncate">
+                          <span className="h-2 w-2 rounded-sm inline-block mr-1.5" style={{ background: incomeKindColor(s.kind) }} />
+                          Ingreso · {s.name} <span className="text-muted-foreground">({s.kind})</span>
+                        </span>
+                        <span className="tabular-nums">{fmt(s.amount)}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
+
+            {missingRate && <p className="text-xs text-destructive">Poné la cotización del dólar de cada mes para poder guardarlo.</p>}
+          </div>
+        )}
+
+        <div className="flex items-center gap-2 pt-2">
+          <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+            Cancelar
+          </Button>
+          {result && (
+            <Button type="button" onClick={handleApply} disabled={missingRate || !anyIncluded}>
+              Guardar todo
+            </Button>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// ---------- chat de finanzas con IA ----------
+
+// Cambio que la IA propone registrar. Nada se guarda hasta que el usuario toca "Confirmar".
+interface ChatAction {
+  type: "crear_meta" | "registrar_inversion" | "editar_meta";
+  goal_name: string;
+  emoji: string;
+  target: number;
+  target_date: string;
+  instrument: string;
+  broker: string;
+  amount: number;
+  currency: "USD" | "ARS";
+  note: string;
+}
+type ChatActionItem = { action: ChatAction; status: "pending" | "done" | "dismissed"; error?: string };
+type ChatMessage = { role: "user" | "model"; text: string; actions?: ChatActionItem[] };
+
+const CHAT_SUGGESTIONS = [
+  "¿En qué gasté más en los últimos meses?",
+  "¿Cómo puedo ahorrar más?",
+  "¿Voy bien con mis metas?",
+  "Creá una meta para un viaje de US$3.000 para diciembre",
+  "Invertí $200.000 en un plazo fijo para mi fondo de emergencia",
+];
+
+// Texto que describe una acción propuesta, con el equivalente en dólares si vino en pesos.
+function describeChatAction(a: ChatAction, rates: DollarRate[]): string {
+  const rate = dollarRateFor(rates);
+  const amt = (n: number) => (a.currency === "ARS" ? `${money(n)}${rate ? ` (≈ ${moneyUsd(n / rate)})` : ""}` : moneyUsd(n));
+  const where = [a.instrument, a.broker && `(${a.broker})`].filter(Boolean).join(" ");
+  const date = a.target_date ? dmy(new Date(`${a.target_date}T12:00:00`).getTime()) : "";
+  if (a.type === "crear_meta") {
+    const parts = [`Crear meta ${a.emoji || "🎯"} ${a.goal_name}`];
+    if (a.target > 0) parts.push(`objetivo ${amt(a.target)}`);
+    if (date) parts.push(`para el ${date}`);
+    if (a.amount > 0) parts.push(`saldo inicial ${amt(a.amount)}${where ? ` en ${where}` : ""}`);
+    return parts.join(" · ");
+  }
+  if (a.type === "registrar_inversion") return `Registrar ${amt(a.amount)}${where ? ` en ${where}` : ""} · meta ${a.goal_name}`;
+  const changes = [a.target > 0 && `objetivo → ${amt(a.target)}`, date && `fecha → ${date}`].filter(Boolean);
+  return `Editar meta ${a.goal_name}: ${changes.join(", ")}`;
+}
+
+// Preguntas sobre el historial de finanzas, recomendaciones y registro de metas/inversiones. La
+// conversación vive solo en esta pantalla (no se guarda); el servidor le agrega a la IA los datos de
+// Metas financieras. Las acciones que propone la IA se guardan solo al confirmarlas.
+function FinanceChatCard({ onConfirmAction }: { onConfirmAction: (action: ChatAction) => string | null }) {
+  const rates = useDollarRates();
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [input, setInput] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const listRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" });
+  }, [messages, loading]);
+
+  const send = async (text: string) => {
+    const question = text.trim();
+    if (!question || loading) return;
+    const next: ChatMessage[] = [...messages, { role: "user", text: question }];
+    setMessages(next);
+    setInput("");
+    setError("");
+    setLoading(true);
+    try {
+      const res = await fetch("/api/finance/ai-chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        // Solo los últimos 20 mensajes, para no mandar conversaciones enormes. A las respuestas se
+        // les agrega qué acciones se confirmaron o descartaron, para que la IA lo sepa.
+        body: JSON.stringify({
+          messages: next.slice(-20).map((m) => ({
+            role: m.role,
+            text: m.actions?.length
+              ? `${m.text}\n[Acciones propuestas: ${m.actions.map((it) => `${describeChatAction(it.action, rates)} (${it.status === "done" ? "confirmada" : it.status === "dismissed" ? "descartada" : "sin confirmar"})`).join("; ")}]`
+              : m.text,
+          })),
+        }),
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(body?.message || "No se pudo responder.");
+      const actions: ChatActionItem[] = (body.actions || []).map((action: ChatAction) => ({ action, status: "pending" }));
+      setMessages((m) => [...m, { role: "model", text: body.reply, actions }]);
+    } catch (e: any) {
+      setError(e?.message || "No se pudo responder.");
+      // Se saca la pregunta que falló y se devuelve al input para reintentar.
+      setMessages((m) => m.slice(0, -1));
+      setInput(question);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const resolveAction = (msgIdx: number, actionIdx: number, confirm: boolean) => {
+    const item = messages[msgIdx]?.actions?.[actionIdx];
+    if (!item || item.status !== "pending") return;
+    const error = confirm ? onConfirmAction(item.action) : null;
+    setMessages((ms) =>
+      ms.map((m, i) =>
+        i !== msgIdx
+          ? m
+          : {
+              ...m,
+              actions: m.actions?.map((it, j) =>
+                j !== actionIdx ? it : error ? { ...it, error } : { ...it, error: undefined, status: confirm ? "done" : "dismissed" },
+              ),
+            },
+      ),
+    );
+  };
+
+  return (
+    <div className="rounded-2xl border border-border bg-card p-4">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Sparkles className="h-4 w-4 text-primary" />
+          <h3 className="font-display font-semibold">Preguntale a la IA</h3>
+        </div>
+        {messages.length > 0 && (
+          <button type="button" onClick={() => setMessages([])} className="text-xs text-muted-foreground hover:text-foreground">
+            Nueva conversación
+          </button>
+        )}
+      </div>
+      <p className="text-xs text-muted-foreground mt-0.5">Consultá tu historial, pedí recomendaciones o registrá metas e inversiones (vas a confirmar cada cambio).</p>
+
+      {messages.length === 0 ? (
+        <div className="flex flex-wrap gap-2 mt-3">
+          {CHAT_SUGGESTIONS.map((s) => (
+            <button
+              key={s}
+              type="button"
+              disabled={loading}
+              onClick={() => send(s)}
+              className="rounded-full border border-border px-3 py-1.5 text-xs hover:bg-muted transition-colors text-left"
+            >
+              {s}
+            </button>
+          ))}
+        </div>
+      ) : (
+        <div ref={listRef} className="mt-3 max-h-96 overflow-y-auto minimal-scrollbar space-y-2 pr-1">
+          {messages.map((m, i) => (
+            <div key={i} className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}>
+              <div
+                className={`max-w-[85%] rounded-2xl px-3 py-2 text-sm whitespace-pre-wrap ${
+                  m.role === "user" ? "bg-primary text-primary-foreground rounded-br-sm" : "bg-muted rounded-bl-sm"
+                }`}
+              >
+                {m.text}
+                {m.actions?.map((it, j) => (
+                  <div key={j} className="mt-2 rounded-xl border border-border bg-card text-foreground px-3 py-2 text-xs whitespace-normal">
+                    <div className="font-medium">{describeChatAction(it.action, rates)}</div>
+                    {it.error && <div className="text-destructive mt-1">{it.error}</div>}
+                    {it.status === "pending" ? (
+                      <div className="flex gap-2 mt-2">
+                        <Button type="button" size="sm" className="h-7 text-xs" onClick={() => resolveAction(i, j, true)}>
+                          <Check className="h-3.5 w-3.5 mr-1" /> Confirmar
+                        </Button>
+                        <Button type="button" size="sm" variant="ghost" className="h-7 text-xs" onClick={() => resolveAction(i, j, false)}>
+                          Descartar
+                        </Button>
+                      </div>
+                    ) : (
+                      <div className="text-muted-foreground mt-1">{it.status === "done" ? "✓ Registrado" : "Descartado"}</div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+          {loading && (
+            <div className="flex justify-start">
+              <div className="rounded-2xl rounded-bl-sm bg-muted px-3 py-2 text-sm text-muted-foreground flex items-center gap-2">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" /> Pensando…
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {error && <p className="text-xs text-destructive mt-2">{error}</p>}
+
+      <form
+        className="flex items-center gap-2 mt-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          send(input);
+        }}
+      >
+        <Input value={input} onChange={(e) => setInput(e.target.value)} placeholder="Escribí tu pregunta…" maxLength={6000} disabled={loading} />
+        <Button type="submit" size="icon" disabled={loading || !input.trim()} aria-label="Enviar">
+          <Send className="h-4 w-4" />
+        </Button>
+      </form>
+    </div>
+  );
+}
+
 // ---------- dollar rate ----------
 
 function latestDollarRate(rates: DollarRate[]): DollarRate | null {
@@ -4039,6 +4566,7 @@ export default function FinancialGoals() {
   const [incomeFormTarget, setIncomeFormTarget] = useState<IncomeSource | null>(null);
   const [incomeFormMonths, setIncomeFormMonths] = useState(() => lastThreeMonths());
   const [incomeCalendarOpen, setIncomeCalendarOpen] = useState(false);
+  const [aiImportOpen, setAiImportOpen] = useState(false);
   const [dollarActionSheetOpen, setDollarActionSheetOpen] = useState(false);
   const [dollarFormOpen, setDollarFormOpen] = useState(false);
   const [dollarCalendarOpen, setDollarCalendarOpen] = useState(false);
@@ -4450,6 +4978,63 @@ export default function FinancialGoals() {
     }
   };
 
+  // Guarda lo importado con IA usando las mismas reglas que los formularios: cada mes pisa lo que
+  // había para ese mes (presupuesto, categorías, ingresos) y conserva el resto del historial.
+  // Las categorías e ingresos se buscan por nombre (sin mayúsculas) para sumarse a los existentes.
+  const handleAiImportApply = ({ months, newRates, goalSavings }: AiImportApply) => {
+    handleBudgetFormSubmit({
+      months: months.map((m) => ({ year: m.year, month: m.month, fixed: m.fixed, variable: m.variable, savings: m.savings })),
+    });
+
+    // La IA ya intenta reutilizar los nombres existentes; por las dudas, acá se comparan sin
+    // mayúsculas, tildes ni espacios de más.
+    const norm = normName;
+    const groupByName = <T extends { name: string; amount: number }>(pick: (m: AiImportMonth) => T[]) => {
+      const out = new Map<string, { name: string; first: T; months: BudgetCategoryMonthEntry[] }>();
+      months.forEach((m) =>
+        pick(m).forEach((item) => {
+          const key = norm(item.name);
+          const g = out.get(key) || { name: item.name.trim(), first: item, months: [] };
+          g.months.push({ year: m.year, month: m.month, amount: item.amount });
+          out.set(key, g);
+        }),
+      );
+      return Array.from(out.values());
+    };
+
+    groupByName((m) => m.categories).forEach((g) => {
+      const existing = budgetCategories.find((c) => norm(c.name) === norm(g.name));
+      if (existing) updateBudgetCategory.mutate({ id: existing.id, data: { months: mergeIntoHistory(existing, g.months) } });
+      else createBudgetCategory.mutate({ name: g.name, months: filledMonths(g.months) });
+    });
+
+    groupByName((m) => m.incomes).forEach((g) => {
+      const existing = incomeSources.find((s) => norm(s.name) === norm(g.name));
+      if (existing) updateIncomeSource.mutate({ id: existing.id, data: { months: mergeIntoHistory(existing, g.months) } });
+      else createIncomeSource.mutate({ name: g.name, kind: g.first.kind, months: filledMonths(g.months) });
+    });
+
+    newRates.forEach((r) => createDollarRate.mutate({ ...r, prices: [r.rate] }));
+
+    // Ahorros asignados a metas: cada mes queda como aporte mensual de la meta.
+    const byGoal = new Map<string, AiImportApply["goalSavings"]>();
+    goalSavings.forEach((g) => byGoal.set(g.goalId, [...(byGoal.get(g.goalId) || []), g]));
+    byGoal.forEach((entries, goalId) => {
+      const goal = goals.find((g) => g.id === goalId);
+      if (!goal) return;
+      let updated: FinancialGoal = goal;
+      entries.forEach((e) => {
+        updated = { ...updated, ...applyMonthlyToGoal(updated, e.year, e.month, e.amount) };
+      });
+      updateGoal.mutate({ id: goal.id, data: { monthlyProgress: updated.monthlyProgress, holdings: updated.holdings, history: updated.history } });
+    });
+
+    setAiImportOpen(false);
+    const n = months.length;
+    const toGoals = byGoal.size ? ` y se sumó ahorro a ${byGoal.size} ${byGoal.size === 1 ? "meta" : "metas"}` : "";
+    toast({ title: "✨ Importación lista", description: `Se cargaron ${n} ${n === 1 ? "mes" : "meses"} desde el archivo${toGoals}.` });
+  };
+
   const createGoal = useMutation({
     mutationFn: async (data: any) => {
       const res = await fetch("/api/financial-goals", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
@@ -4460,6 +5045,7 @@ export default function FinancialGoals() {
       queryClient.invalidateQueries({ queryKey: ["/api/financial-goals"] });
       setFormOpen(false);
     },
+    onError: () => toast({ title: "No se pudo crear la meta. Probá de nuevo." }),
   });
 
   // Si el saldo cruzó algún hito (o el objetivo), lo celebramos.
@@ -4645,6 +5231,68 @@ export default function FinancialGoals() {
     }, 1600);
   };
 
+  // Guarda una acción que propuso la IA en el chat y que el usuario confirmó. Devuelve un mensaje
+  // de error si no se puede guardar (y entonces queda pendiente), o null si se mandó a guardar.
+  const handleChatAction = (a: ChatAction): string | null => {
+    let rate = 1;
+    if (a.currency === "ARS") {
+      const r = dollarRateFor(dollarRates);
+      if (!r) return "Para registrar montos en pesos cargá primero la cotización del dólar.";
+      rate = r;
+    }
+    const usd = (n: number) => Math.round((n / rate) * 100) / 100;
+    const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(a.target_date) ? a.target_date : null;
+    const goal = goals.find((g) => normName(g.name) === normName(a.goal_name));
+
+    if (a.type === "crear_meta") {
+      if (goal) return `Ya tenés una meta llamada "${goal.name}".`;
+      const holdings: Holding[] =
+        a.amount > 0 ? [{ id: genId(), instrument: a.instrument.trim() || "Aportes", broker: a.broker.trim(), amount: usd(a.amount) }] : [];
+      const history: HistoryEntry[] = holdings.map((h) => ({ id: genId(), amount: h.amount, date: Date.now(), note: "Saldo inicial", inst: h.instrument, holdingId: h.id }));
+      createGoal.mutate({
+        name: a.goal_name.trim(),
+        emoji: a.emoji.trim() || "🎯",
+        color: PALETTE[goals.length % PALETTE.length],
+        target: Math.round(usd(a.target)),
+        targetDate,
+        holdings,
+        flow: DEFAULT_FLOW,
+        history,
+      });
+      toast({ title: `${a.emoji || "🎯"} Meta creada: ${a.goal_name}` });
+      return null;
+    }
+
+    if (!goal) return `No encontré la meta "${a.goal_name}". Si es nueva, confirmá primero la creación.`;
+
+    if (a.type === "registrar_inversion") {
+      const amount = usd(a.amount);
+      if (amount <= 0) return "El monto tiene que ser mayor a cero.";
+      const holdings = [...goal.holdings];
+      let holding = a.instrument.trim()
+        ? holdings.find((h) => normName(h.instrument) === normName(a.instrument) && normName(h.broker || "") === normName(a.broker))
+        : holdings[0];
+      if (!holding) {
+        holding = { id: genId(), instrument: a.instrument.trim() || "Aportes", broker: a.broker.trim(), amount: 0 };
+        holdings.push(holding);
+      }
+      const target = holding;
+      const nextHoldings = holdings.map((h) => (h.id === target.id ? { ...h, amount: (h.amount || 0) + amount } : h));
+      const history = [...(goal.history || []), { id: genId(), amount, date: Date.now(), note: a.note.trim() || "Inversión", inst: target.instrument, holdingId: target.id }];
+      updateGoal.mutate({ id: goal.id, data: { holdings: nextHoldings, history } });
+      toast({ title: `+${moneyPairText(amount, dollarRates)} en ${target.instrument}`, description: `${goal.emoji} ${goal.name}` });
+      return null;
+    }
+
+    const data: { target?: number; targetDate?: string } = {};
+    if (a.target > 0) data.target = Math.round(usd(a.target));
+    if (targetDate) data.targetDate = targetDate;
+    if (!Object.keys(data).length) return "No hay cambios para guardar.";
+    updateGoal.mutate({ id: goal.id, data });
+    toast({ title: `${goal.emoji} Meta actualizada: ${goal.name}` });
+    return null;
+  };
+
   const titleLongPress = useLongPress(
     () => openCreate(),
     () => toast({ title: "Mantené presionado el título para crear una meta" })
@@ -4670,7 +5318,12 @@ export default function FinancialGoals() {
             Panel
           </button>
         </div>
-        <p className="text-xs text-muted-foreground hidden sm:block">Tocá una meta para ver el detalle · mantené presionada para editar</p>
+        <div className="flex items-center gap-3">
+          <p className="text-xs text-muted-foreground hidden sm:block">Tocá una meta para ver el detalle · mantené presionada para editar</p>
+          <Button type="button" variant="outline" size="sm" className="gap-1.5 shrink-0" onClick={() => setAiImportOpen(true)}>
+            <Sparkles className="h-3.5 w-3.5" /> Importar con IA
+          </Button>
+        </div>
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto minimal-scrollbar px-5 py-4">
@@ -4742,6 +5395,7 @@ export default function FinancialGoals() {
                 <DistributionCard goals={goals} />
               </div>
             </div>
+            <FinanceChatCard onConfirmAction={handleChatAction} />
             <MovementsCard goals={goals} />
           </div>
         )}
@@ -4871,6 +5525,7 @@ export default function FinancialGoals() {
         }}
         onOpenCalendar={() => setDollarCalendarOpen(true)}
       />
+      <AiImportDialog open={aiImportOpen} onOpenChange={setAiImportOpen} goals={goals} onApply={handleAiImportApply} />
       <DollarRateFormDialog open={dollarFormOpen} onOpenChange={setDollarFormOpen} target={dollarTarget} rates={dollarRates} onSubmit={handleDollarSubmit} />
       <DollarCalendarDialog rates={dollarRates} open={dollarCalendarOpen} onOpenChange={setDollarCalendarOpen} onEditMonth={openDollarEdit} />
     </div>

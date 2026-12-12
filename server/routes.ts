@@ -9,6 +9,10 @@ import { z } from "zod";
 import cookieParser from "cookie-parser";
 import crypto from "crypto";
 import Busboy from "busboy";
+import { importFinanceFile } from "./finance-ai-import";
+import { financeChat, chatRequestSchema } from "./finance-ai-chat";
+import { FinanceAiError } from "./gemini";
+import { financeCategoryNames } from "./finance-ai-data";
 
 const __dirname = process.cwd();
 
@@ -8092,6 +8096,67 @@ export async function registerRoutes(
       res.status(204).send();
     } catch (error: any) {
       res.status(500).json({ message: error.message });
+    }
+  });
+
+  // ============ Importar finanzas con IA (PDF / Excel / CSV) ============
+  // Solo lee el archivo y devuelve lo que encontró sumado por mes; no guarda nada. El cliente
+  // muestra la vista previa y, si el usuario confirma, carga los meses con las rutas de siempre.
+  app.post("/api/finance/ai-import", requireAuth, (req, res) => {
+    const MAX_BYTES = 20 * 1024 * 1024;
+    let bb: ReturnType<typeof Busboy>;
+    try {
+      bb = Busboy({ headers: req.headers, limits: { files: 1, fileSize: MAX_BYTES } });
+    } catch {
+      return res.status(400).json({ message: "Mandá el archivo como formulario (multipart/form-data)." });
+    }
+    let upload: { buffer: Buffer; filename: string; mimeType: string } | null = null;
+    let tooLarge = false;
+
+    bb.on("file", (_field: string, file: any, info: any) => {
+      const chunks: Buffer[] = [];
+      file.on("data", (chunk: Buffer) => chunks.push(chunk));
+      file.on("limit", () => {
+        tooLarge = true;
+      });
+      file.on("end", () => {
+        upload = { buffer: Buffer.concat(chunks), filename: info.filename || "archivo", mimeType: info.mimeType || "" };
+      });
+    });
+
+    bb.on("close", async () => {
+      if (tooLarge) return res.status(413).json({ message: "El archivo no puede pesar más de 20 MB." });
+      if (!upload || !upload.buffer.length) return res.status(400).json({ message: "No se recibió ningún archivo." });
+      try {
+        // Además del archivo, la IA recibe solo los nombres de categorías e ingresos ya cargados,
+        // para reutilizarlos en lugar de crear duplicados.
+        const result = await importFinanceFile(upload, await financeCategoryNames(req.userId!));
+        res.json(result);
+      } catch (error: any) {
+        if (error instanceof FinanceAiError) return res.status(error.status).json({ message: error.message });
+        console.error("[finance ai-import]", error);
+        res.status(500).json({ message: "No se pudo procesar el archivo: " + (error?.message || "error desconocido") });
+      }
+    });
+
+    bb.on("error", (error: any) => {
+      res.status(400).json({ message: "Error al leer el archivo: " + error.message });
+    });
+
+    req.pipe(bb);
+  });
+
+  // Chat de finanzas: preguntas sobre el historial y recomendaciones. La conversación vive en el
+  // cliente (no se guarda); cada pregunta manda el historial del chat y el servidor agrega los datos.
+  app.post("/api/finance/ai-chat", requireAuth, async (req, res) => {
+    const parsed = chatRequestSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Mensaje inválido." });
+    try {
+      res.json(await financeChat(req.userId!, parsed.data));
+    } catch (error: any) {
+      if (error instanceof FinanceAiError) return res.status(error.status).json({ message: error.message });
+      console.error("[finance ai-chat]", error);
+      res.status(500).json({ message: "No se pudo responder: " + (error?.message || "error desconocido") });
     }
   });
 

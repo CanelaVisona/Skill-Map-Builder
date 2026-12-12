@@ -10,3 +10,5 @@ build_success.txt
 build_error.txt
 thoughts_check.json
 error.txt
+# Variables de entorno con claves (no subir al repositorio)
+.env
